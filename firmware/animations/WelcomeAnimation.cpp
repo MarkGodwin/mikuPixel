@@ -2,7 +2,7 @@
 #include "WelcomeAnimation.h"
 
 #include "NeoPixelBuffer.h"
-#include "Miku.h"
+#include "MikuSignatureSmall.h"
 
 uint32_t WelcomeAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCounter)
 {

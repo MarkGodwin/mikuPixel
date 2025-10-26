@@ -3,31 +3,26 @@
 #include "MikuLight.h"
 #include <algorithm>
 
-#include "animations/SolidMikuAnimation.h"
-#include "animations/SolidColourAnimation.h"
-#include "animations/PatternSequenceAnimation.h"
-#include "animations/WelcomeAnimation.h"
-#include "animations/RandomDropsAnimation.h"
-#include "animations/MikuPartCycleAnimation.h"
 #include "animations/PixelMapperAnimation.h"
-#include "animations/PulsingMikuAnimation.h"
-#include "animations/MikuSweepAnimation.h"
-#include "animations/PingAnimation.h"
-#include "animations/TrainAnimation.h"
-#include "animations/MarqueeAnimation.h"
+#include "animations/SolidColourAnimation.h"
 
 #include "ColourUtils.h"
-#include "mqttClient.h"
+#include "animations/SolidMikuAnimation.h"
+#include "animations/PulsingMikuAnimation.h"
+#include "animations/MikuPartCycleAnimation.h"
+#include "animations/MikuSweepAnimation.h"
+#include "animations/WelcomeAnimation.h"
+#include "animations/PingAnimation.h"
+#include "animations/RandomDropsAnimation.h"
+#include "animations/MarqueeAnimation.h"
+#include "animations/PixelStormAnimation.h"
 
 MikuLight::MikuLight(
     std::shared_ptr<DeviceConfig> deviceConfig,
-    std::shared_ptr<AnimationRunner> animationRunner,
-    std::shared_ptr<MqttClient> mqttClient)
+    std::shared_ptr<AnimationRunner> animationRunner)
     : _deviceConfig(std::move(deviceConfig)),
     _animationRunner(std::move(animationRunner)),
-    _mqttClient(std::move(mqttClient)),
     _animationNames(),
-    _publishTimer([this] () { return PublishMqttState(); }, 0),
     _saveTimer([this] () { return SaveState(); }, 0),
     // Register built-in animations
     _animationFactories( {
@@ -36,11 +31,13 @@ MikuLight::MikuLight(
         {"slowcycle", "Miku Part Cycle Slow", []() { return std::make_unique<MikuPartCycleAnimation>(1); }},
         {"fastcycle", "Miku Part Cycle Fast", []() { return std::make_unique<MikuPartCycleAnimation>(8); }},
         {"sweep", "Miku Sweep", []() { return std::make_unique<MikuSweepAnimation>(); }},
+        {"colsweep", "Colour Sweep", []() { return std::make_unique<ColourSweepAnimation>(neopixel(0,100,100)); }},
         {"welcome", "Welcome Sweep", []() { return std::make_unique<WelcomeAnimation>(PIXEL_COUNT); }},
-        {"mapper", "LED Mapper", []() { return std::make_unique<PixelMapperAnimation>(PIXEL_COUNT, 4); }},
+        {"mapper", "LED Mapper", []() { return std::make_unique<PixelMapperAnimation>(PIXEL_COUNT, 30); }},
         {"ping", "Wifi Ping", []() { return std::make_unique<PingAnimation>(); }},
         {"drops", "Random Drops", []() { return std::make_unique<RandomDropsAnimation>(); }},
-        {"trains", "Trains", []() { return std::make_unique<TrainAnimation>(); }},
+        {"raindrops", "Pixel Storm", []() { return std::make_unique<PixelStormAnimation>(false); }},
+        {"mikudrops", "Miku Pixel Storm", []() { return std::make_unique<PixelStormAnimation>(true); }},
         {"marquee", "Marquee", []() { return std::make_unique<MarqueeAnimation>(); }},
     })
 {
@@ -58,6 +55,7 @@ void MikuLight::LoadConfig()
     if(loadedCfg)
     {
         _lightConfig = *loadedCfg;
+        DBG_PRINT("Light config loaded, state %d\n", _lightConfig.state);
         switch(_lightConfig.state)
         {
             case LightState::Off:
@@ -74,18 +72,21 @@ void MikuLight::LoadConfig()
             }
             case LightState::Animation:
             {
-                StartAnimation(_lightConfig.animationId);
+                StartAnimation(_lightConfig.animationId, true);
                 break;
             }
             case LightState::Pattern:
             {
-                ActivatePattern(_lightConfig.patternId);
+                //ActivatePattern(_lightConfig.patternId);
                 break;
             }
         }
 
-        _publishTimer.ResetTimer(0);
         _saveTimer.ResetTimer(0);
+    }
+    else
+    {
+        DBG_PUT("No saved light config found, using defaults.\n");
     }
 
 }
@@ -117,6 +118,7 @@ void MikuLight::SetRgb(int r, int g, int b)
     TriggerStateChanged();
 }
 
+/*
 bool MikuLight::ActivatePattern(int patternId)
 {
     auto pattern = _deviceConfig->GetPatternConfig(patternId);
@@ -134,7 +136,8 @@ bool MikuLight::ActivatePattern(int patternId)
     
     TriggerStateChanged();
     return true;
-}
+}*/
+
 
 void MikuLight::SetMikuBrightness(int brightness)
 {
@@ -157,19 +160,21 @@ void MikuLight::SetMikuBrightness(int brightness)
     TriggerStateChanged();
 }
 
-bool MikuLight::StartAnimation(int animationId)
+
+bool MikuLight::StartAnimation(int animationId, bool force)
 {
     if(animationId < 0 || animationId >= _animationFactories.size())
     {
-        DBG_PRINT("Unknown animation ID: %d", animationId);
+        DBG_PRINT("Unknown animation ID: %d\n", animationId);
         return false;
     }
 
-    if(_lightConfig.animationId == animationId)
+    if(!force && _lightConfig.animationId == animationId)
         // Ignore requests to re-set the same current animation (usually "Solid" from HA)
         return true;
     
     auto &[_sn, _dn, factory] = _animationFactories[animationId];
+    DBG_PRINT("Starting animation: %s (%s)\n", _dn.c_str(), _sn.c_str());
     _animationRunner->SetAnimation(std::move(factory()));
     _lightConfig.state = LightState::Animation;
     _lightConfig.animationId = animationId;
@@ -251,58 +256,9 @@ int MikuLight::GetAnimationByName(const std::string &name) const
     return animationId;
 }
 
-uint32_t MikuLight::PublishMqttState()
-{
-    if(!_mqttClient->IsEnabled() )
-        return 0;
-
-    switch(_lightConfig.state)
-    {
-        case LightState::Off:
-            _mqttClient->Publish(string_format("miku/%s/sw/state", macAddress).c_str(), (const uint8_t *)"OFF", 3, true);
-            break;
-
-        case LightState::Colour:
-        {
-            auto br = string_format("%.0f", _lightConfig.brightness);
-            auto hs = string_format("%.1f,%.1f", _lightConfig.hue, _lightConfig.saturation);
-            _mqttClient->Publish(string_format("miku/%s/br/state", macAddress).c_str(), (const uint8_t *)br.data(), br.length(), true);
-            _mqttClient->Publish(string_format("miku/%s/hs/state", macAddress).c_str(), (const uint8_t *)hs.data(), hs.length(), true);
-            _mqttClient->Publish(string_format("miku/%s/sw/state", macAddress).c_str(), (const uint8_t *)"ON", 2, true);
-            _mqttClient->Publish(string_format("miku/%s/fx/state", macAddress).c_str(), (const uint8_t *)"solid", 5, true);
-            break;
-        }
-        case LightState::Miku:
-        {
-            auto br = string_format("%.0f", _lightConfig.brightness);
-            auto hs = string_format("%.1f,0", _lightConfig.hue);
-            _mqttClient->Publish(string_format("miku/%s/br/state", macAddress).c_str(), (const uint8_t *)br.data(), br.length(), true);
-            _mqttClient->Publish(string_format("miku/%s/hs/state", macAddress).c_str(), (const uint8_t *)hs.data(), hs.length(), true);
-            _mqttClient->Publish(string_format("miku/%s/sw/state", macAddress).c_str(), (const uint8_t *)"ON", 2, true);
-            _mqttClient->Publish(string_format("miku/%s/fx/state", macAddress).c_str(), (const uint8_t *)"solid", 5, true);
-            break;
-        }
-        case LightState::Animation:
-        {
-            auto anim = std::get<0>(_animationNames[_lightConfig.animationId]);
-            _mqttClient->Publish(string_format("miku/%s/sw/state", macAddress).c_str(), (const uint8_t *)"ON", 2, true);
-            _mqttClient->Publish(string_format("miku/%s/fx/state", macAddress).c_str(), (const uint8_t *)anim.c_str(), anim.length(), true);
-            break;
-        }
-        case LightState::Pattern:
-        {
-            // No MQTT for this...
-            _mqttClient->Publish(string_format("miku/%s/sw/state", macAddress).c_str(), (const uint8_t *)"ON", 2, true);
-            _mqttClient->Publish(string_format("miku/%s/fx/state", macAddress).c_str(), (const uint8_t *)"solid", 5, true);
-            break;
-        }
-    }
-
-    return 0;
-}
-
 uint32_t MikuLight::SaveState()
 {
+    DBG_PUT("Saving light state to config\n");
     _deviceConfig->SaveLightConfig(&_lightConfig);
     return 0;
 }

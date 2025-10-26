@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "mikuPixel.h"
-#include "pico/cyw43_arch.h"
-
+#include "pico/stdlib.h"
 #include "scheduler.h"
+#include <cstring>
 
 ScheduledTimer::ScheduledTimer(std::function<uint32_t()> &&callback, uint32_t timeout)
 :   _callback(callback)
@@ -15,21 +15,21 @@ ScheduledTimer::ScheduledTimer(std::function<uint32_t()> &&callback, uint32_t ti
     _worker.user_data = this;
 
     if(timeout)
-        async_context_add_at_time_worker_in_ms(cyw43_arch_async_context(), &_worker, timeout);
+        async_context_add_at_time_worker_in_ms(async_context, &_worker, timeout);
 
 }
 
 void ScheduledTimer::ResetTimer(uint32_t timeout)
 {
-    async_context_remove_at_time_worker(cyw43_arch_async_context(), &_worker);
+    async_context_remove_at_time_worker(async_context, &_worker);
     if(timeout)
-        async_context_add_at_time_worker_in_ms(cyw43_arch_async_context(), &_worker, timeout);
+        async_context_add_at_time_worker_in_ms(async_context, &_worker, timeout);
 }
 
 
 ScheduledTimer::~ScheduledTimer()
 {
-    async_context_remove_at_time_worker(cyw43_arch_async_context(), &_worker);
+    async_context_remove_at_time_worker(async_context, &_worker);
 }
 
 
@@ -57,17 +57,17 @@ PendingWorker::PendingWorker(std::function<void()> &&callback)
     _worker.do_work = WorkerCallbackEntry;
     _worker.user_data = this;
 
-    async_context_add_when_pending_worker(cyw43_arch_async_context(), &_worker);
+    async_context_add_when_pending_worker(async_context, &_worker);
 }
 
 PendingWorker::~PendingWorker()
 {
-    async_context_remove_when_pending_worker(cyw43_arch_async_context(), &_worker);
+    async_context_remove_when_pending_worker(async_context, &_worker);
 }
 
 void PendingWorker::ScheduleWork()
 {
-    async_context_set_work_pending(cyw43_arch_async_context(), &_worker);
+    async_context_set_work_pending(async_context, &_worker);
 }
 
 void PendingWorker::WorkerCallbackEntry(async_context_t *context, async_when_pending_worker_t *worker)

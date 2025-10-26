@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "pico/async_context.h"
 #include <functional>
+#include "pico/async_context.h"
 
 /// @brief Trivial wrapper around async_at_time_worker API
 /// @remarks We assume the callbacks are in a somewhat safe thread context, but the documentation doesn't make this clear

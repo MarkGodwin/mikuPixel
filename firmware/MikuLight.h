@@ -12,8 +12,7 @@ class MikuLight
 public:
     MikuLight(
         std::shared_ptr<DeviceConfig> deviceConfig,
-        std::shared_ptr<AnimationRunner> animationRunner,
-        std::shared_ptr<MqttClient> mqttClient
+        std::shared_ptr<AnimationRunner> animationRunner
     );
 
     const std::vector<std::tuple<std::string,std::string>> &GetAvailableAnimations() const;
@@ -24,27 +23,24 @@ public:
 
     void SetHueAndSaturation(float hue, float saturation);
     void SetBrightness(int brightness); // Special brightness shared between HSV and steady miku colours
-    bool StartAnimation(int animationId);
-    bool ActivatePattern(int patternId);
+    bool StartAnimation(int animationId, bool force = false);
+    //bool ActivatePattern(int patternId);
     bool SwitchOn();
     bool SwitchOff();
 
     int GetAnimationByName(const std::string &name) const;
 private:
 
-    uint32_t PublishMqttState();
     uint32_t SaveState();
     void TriggerStateChanged()
     {
-        _publishTimer.ResetTimer(250);
-        _saveTimer.ResetTimer(60000);
+        _saveTimer.ResetTimer(20000);
     }
     
 
     std::shared_ptr<AnimationRunner> _animationRunner;
     std::shared_ptr<DeviceConfig> _deviceConfig;
     std::shared_ptr<MqttClient> _mqttClient;
-    ScheduledTimer _publishTimer;
     ScheduledTimer _saveTimer; // Only save state after 60 seconds, to avoid flash wear
 
     using AnimationFactory = std::function<std::unique_ptr<IAnimation>()>;

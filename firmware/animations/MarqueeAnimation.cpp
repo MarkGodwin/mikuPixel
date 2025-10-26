@@ -1,32 +1,32 @@
 #include "mikuPixel.h"
 #include "MarqueeAnimation.h"
-#include <Miku.h>
+#include "MikuSignatureSmall.h"
 
 uint32_t MarqueeAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCounter)
 {
-    const neopixel magenta(200, 0, 200);
-    const neopixel cyan(0, 200, 200);
+    const neopixel magenta(80, 0, 80);
+    const neopixel cyan(0, 80, 80);
 
-    auto offset = frameCounter & 31;
+    auto offset = frameCounter & 63;
 
 
     if(frameCounter & 0x800)
     {
-        for(auto y = 0; y < 127; y++)
+        for(auto y = 0; y < GRID_HEIGHT; y++)
         {
-            for(auto x = 0; x < 127; x++)
+            for(auto x = 0; x < GRID_WIDTH; x++)
             {
-                GridBuffer[y][x] = ((y + offset) & 0x10) ? magenta : cyan;
+                GridBuffer[y][x] = ((y + offset) & 0x20) ? magenta : cyan;
             }
         }
     }
     else
     {
-        for(auto y = 0; y < 127; y++)
+        for(auto x = 0; x < GRID_WIDTH; x++)
         {
-            for(auto x = 0; x < 127; x++)
+            for(auto y = 0; y < GRID_HEIGHT; y++)
             {
-                GridBuffer[x][y] = ((y + offset) & 0x10) ? magenta : cyan;
+                GridBuffer[y][x] = ((x + offset) & 0x20) ? magenta : cyan;
             }
         }
     }

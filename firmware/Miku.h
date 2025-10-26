@@ -4,8 +4,9 @@
 #include "NeoPixelBuffer.h"
 #include <optional>
 
-#define PIXEL_COUNT 329
+#define PIXEL_COUNT 64
 
+/*
 #define RIGHT_HAIR_1 0
 #define RIGHT_HAIR1_LEN 12
 
@@ -178,4 +179,4 @@ inline constexpr auto MikuTracks = std::to_array<TrackPart>({
     TrackPart { 277, 286, { Connection { 30, true}, NullConnection }, { Connection { 14, true },Connection { 13, false}, NullConnection } },
     TrackPart { 208, 212, { Connection { 26, false },Connection { 29, true}, NullConnection }, { Connection { 23, true },Connection { 25, true}, NullConnection } },
 });
-
+*/

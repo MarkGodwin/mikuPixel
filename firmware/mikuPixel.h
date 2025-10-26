@@ -1,6 +1,8 @@
 #pragma once
 
 #include "pico/stdlib.h"
+#include "pico/async_context.h"
+
 #include <stdio.h>
 
 #ifdef NDEBUG
@@ -16,3 +18,5 @@
 #endif
 
 extern char macAddress[13];
+
+extern async_context_t *async_context;

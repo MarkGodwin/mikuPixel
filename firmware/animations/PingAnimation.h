@@ -2,7 +2,7 @@
 
 #include "IAnimation.h"
 #include "NeoPixelBuffer.h"
-#include "Miku.h"
+#include "MikuSignatureSmall.h"
 
 class PingAnimation : public IAnimation
 {
@@ -10,15 +10,15 @@ public:
     virtual uint32_t DrawFrame(NeoPixelFrame frame, uint32_t frameCounter) override
     {
 
-        long radius = (frameCounter * 2) & 127;
+        long radius = (frameCounter) & 127;
 
         // Clear the frame
         for(auto i = 0; i < PIXEL_COUNT; i++)
         {
             // Set colour based on distance from center
             auto pos = PixelPositions[i];
-            auto dx = pos.x - 64;
-            auto dy = pos.y - 64;
+            auto dx = pos.x - 24;
+            auto dy = pos.y - 8;
             auto dist = abs(dx * dx + dy * dy - (radius * radius));
 
             if(dist < 16)

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "IAnimation.h"
-#include "Miku.h"
+#include "MikuSignatureSmall.h"
 #include "NeoPixelBuffer.h"
 
 class RandomDropsAnimation : public IAnimation

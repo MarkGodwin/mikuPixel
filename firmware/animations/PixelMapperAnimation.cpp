@@ -9,7 +9,7 @@ uint32_t PixelMapperAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCoun
     frame.Clear();
 
     int currentPixel = (frameCounter) % frame.GetPixelCount();
-    frame.SetPixel(currentPixel, neopixel(255, 255, 255));
+    frame.SetPixel(currentPixel, neopixel((frameCounter & 127) + 80, (frameCounter & 63) + 10, (frameCounter & 31)+80).gammaCorrected());
 
     return _frameDelay;
 }    

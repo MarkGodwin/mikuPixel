@@ -5,7 +5,7 @@
 
 #include "blockStorage.h"
 #include "NeoPixel.h"
-#include "Miku.h"
+#include "MikuSignatureSmall.h"
 
 #define SAVE_DELAY 120000
 
@@ -59,12 +59,6 @@ class DeviceConfig
 {
     public:
         DeviceConfig(uint32_t storageSize, uint32_t blockSize);
-
-        const WifiConfig *GetWifiConfig();
-        void SaveWifiConfig(const WifiConfig *wifiConfig);
-
-        const MqttConfig *GetMqttConfig();
-        void SaveMqttConfig(const MqttConfig *mqttConfig);
 
         const LightConfig *GetLightConfig();
         void SaveLightConfig(const LightConfig *lightConfig);

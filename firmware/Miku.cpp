@@ -1,6 +1,7 @@
 
 #include "Miku.h"
 
+#if 0
 // Shared
 neopixel GridBuffer[127][127];
 
@@ -337,3 +338,5 @@ const PositionMapping PixelPositions[] = {
 };
 
 // Maps out connections between all of the runs of Miku:
+#endif
+

@@ -29,7 +29,7 @@ uint32_t PulsingMikuAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCoun
         {
             neopixel color = part->colour;
             if(pulseParts[i] > 256)
-                color = part->colour.blend(neopixel(255, 255, 255), pulseParts[i] - 256).gammaCorrected();
+                color = part->colour.blend(neopixel(128, 128, 128), pulseParts[i] - 256).gammaCorrected();
             else
                 color = part->colour.fade(pulseParts[i]).gammaCorrected();
 
@@ -39,7 +39,7 @@ uint32_t PulsingMikuAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCoun
         }
 
         if(pulseParts[i] > 384 )
-            pulseParts[i] -= 4;
+            pulseParts[i] -= 8;
         else if(pulseParts[i] > 64 )
             pulseParts[i] -= 16;
     }

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.12)
 
-set(PICO_BOARD pico_w CACHE STRING "Board type")
+set(PICO_BOARD pico CACHE STRING "Board type")
 
 # Pull in SDK (must be before project)
 # Initialise pico_sdk from the submodule
@@ -8,7 +8,7 @@ include(pico-sdk/pico_sdk_init.cmake)
 
 #include(pico_extras_import_optional.cmake)
 
-project(mikuPixel C CXX ASM)
+project(miku2040 C CXX ASM)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
