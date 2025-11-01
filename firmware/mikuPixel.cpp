@@ -11,6 +11,7 @@
 #include <memory>
 
 #include "NeoPixelBuffer.h"
+#include "DmaIrqManager.h"
 #include "MikuSignatureSmall.h"
 #include <stdlib.h>
 #include "deviceConfig.h"
@@ -23,8 +24,10 @@
 
 #define PIN_PLUS 1
 #define PIN_MINUS 2
-#define DMA_CHANNEL 0
 #define PIXEL_PIN 14
+#define AUX1_PIXEL_PIN 11
+#define AUX2_PIXEL_PIN 12
+#define AUX3_PIXEL_PIN 13
 
 
 // How much flash memory to use to store wifi/mqtt config and LED settings. Beware changing these as it will corrupt the block storage
@@ -36,13 +39,10 @@ static async_context_poll_t my_async_context;
 
 async_context_t *async_context = nullptr;
 
-
 void doPollingSleep(uint ms)
 {
     async_context_poll(async_context);
     async_context_wait_for_work_ms(async_context, ms);
-    // We're using background IRQ callbacks from LWIP, so we can just sleep peacfully...
-
 }
 
 const bool checkConfig(
@@ -70,26 +70,26 @@ int main()
     gpio_set_dir(PIN_MINUS, GPIO_IN);
     gpio_set_pulls(PIN_MINUS, true, false);
 
-    auto neopixels = std::make_unique<NeoPixelBuffer>(DMA_CHANNEL, DMA_IRQ_0, pio0, 0, PIXEL_PIN, PIXEL_COUNT);
+    auto irqManager = std::make_shared<DmaIrqManager>(DMA_IRQ_0);
+    auto pixelProgram =  std::make_shared<PixelPioProgram>(pio0);
+    auto neopixels = std::make_unique<NeoPixelBuffer>(irqManager, pixelProgram, PIXEL_PIN, PIXEL_COUNT);
+    auto aux1Neopixels = std::make_unique<NeoPixelBuffer>(irqManager, pixelProgram, AUX3_PIXEL_PIN, 200);
 
-    auto animationRunner = std::make_shared<AnimationRunner>(std::move(neopixels));
+    auto animationRunner = std::make_shared<AnimationRunner>();
+    animationRunner->AddPixels(std::move(neopixels));
+    animationRunner->AddPixels(std::move(aux1Neopixels));
 
     // Turn of all pixels initially
-    animationRunner->SetAnimation(std::make_unique<PixelMapperAnimation>(PIXEL_COUNT, 10));
+    animationRunner->SetAnimation(std::make_unique<PixelMapperAnimation>(200, 5));
     animationRunner->Start();
 
-    sleep_ms(2000); // Wait for USB serial to connect
+    sleep_ms(40000); // Wait for USB serial to connect
 
     // Store flash settings at the very top of Flash memory
     // ALL STORED DATA WILL BE LOST IF THESE ARE CHANGED
     const uint32_t StorageSize = STORAGE_SECTORS * FLASH_SECTOR_SIZE;
 
     auto config = std::make_shared<DeviceConfig>(StorageSize, STORAGE_BLOCK_SIZE);
-    //if(!checkConfig(config))
-    //{
-    //    DBG_PUT("Wifi configuration corrupt.");
-    //    return -1;
-    //}
 
     DBG_PUT("Starting MikuLight...\n");
 
@@ -97,11 +97,8 @@ int main()
 
     mikuLight->LoadConfig();
 
-    //animationRunner->SetAnimation(std::make_unique<PixelMapperAnimation>(PIXEL_COUNT, 4));
-
     const auto &animations = mikuLight->GetAvailableAnimations();
 
-    // Pointless startup cycle, to give me enough time to start putty
     auto plusPushed = false;
     auto minusPushed = false;
     auto animationIndex = 0;
@@ -174,102 +171,3 @@ const bool checkConfig(
     return true;
 }
 
-/*
-void runServiceMode(
-    std::shared_ptr<WebServer> webServer,
-    std::shared_ptr<DeviceConfig> config,
-    std::shared_ptr<WifiConnection> wifiConnection,
-    std::shared_ptr<AnimationRunner> animationRunner,
-    std::shared_ptr<ServiceControl> service)
-{
-    uint8_t mac[6] = {};
-    cyw43_wifi_get_mac(&cyw43_state, CYW43_ITF_STA, mac);
-    sprintf(macAddress, "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    DBG_PRINT("MAC Address: %s\n", macAddress);
-
-    auto onlineTopic = string_format("miku/%s/status", macAddress);
-    auto mqttClient = std::make_shared<MqttClient>(config, wifiConnection, onlineTopic.c_str(), "online", "offline");
-
-    mqttClient->Start();
-
-    auto mikuLight = std::make_shared<MikuLight>(config, animationRunner, mqttClient);
-
-
-    // Subscribe by wildcard to reduce overhead
-    auto cmdTopic = string_format("miku/%s/+/cmd", macAddress);
-    mqttClient->SubscribeTopic(cmdTopic.c_str());
-    
-    DBG_PUT("Starting the Service Status Controller...");
-    ServiceStatus statusApi(webServer, mqttClient, false);
-    DBG_PUT("Starting the Patterns List...");
-    PatternList patterns(webServer, config, animationRunner);
-
-    DBG_PUT("Starting the Light Controller...");
-    LightController lightController(mikuLight, webServer, mqttClient);
-
-    ScheduledTimer republishTimer([&mikuLight, &config, &mqttClient] () {
-        // Try to republish discovery information for one device
-        // It should be safe to access the collections from this callback.
-        DoPublish(mikuLight.get(), config.get(), mqttClient.get());
-        return 0;
-    }, 0);
-
-    auto mqttConnected = false;
-
-    auto asyncContext = cyw43_arch_async_context();
-
-    DBG_PUT("Entering main loop...");
-    bool resetPushed = false;
-    while(!service->IsStopRequested()) {
-
-        doPollingSleep(250);
-
-        // Lazy man's notification of MQTT reconnection outside of an IRQ callback
-        if(!mqttConnected)
-        {
-            if(mqttClient->IsConnected())
-            {
-                mqttConnected = true;
-                republishTimer.ResetTimer(250);
-            }
-        }
-        else if(!mqttClient->IsConnected())
-        {
-            republishTimer.ResetTimer(0);
-            mqttConnected = false;
-        }
-
-        if(!gpio_get(PIN_RESET))
-        {
-            if(resetPushed)
-            {
-                DBG_PUT("Reset pushed!");
-                service->StopService(false);
-            }
-            resetPushed = true;
-        }
-        else
-        {
-            resetPushed = false;
-        }
-        if(!gpio_get(PIN_WIFI))
-        {
-            // TODO: Reset WiFi or something in this case?
-            DBG_PUT("WIFI pushed");
-        }
-
-    }
-
-    republishTimer.ResetTimer(0);
-
-    DBG_PUT("Waiting for the animation to end...");
-    animationRunner->Shutdown();
-
-
-    //DBG_PUT("Saving any unsaved state.\n");
-    //remotes->SaveRemoteState();
-    //blinds->SaveBlindState(true);
-
-}
-}
-    */

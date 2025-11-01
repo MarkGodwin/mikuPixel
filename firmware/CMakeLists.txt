@@ -10,6 +10,7 @@ add_executable(miku2040
   mikuPixel.cpp
   NeoPixelBuffer.cpp
   ColourUtils.cpp
+  DmaIrqManager.cpp
   deviceConfig.cpp
   scheduler.cpp
   blockStorage.cpp

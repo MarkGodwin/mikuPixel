@@ -10,12 +10,16 @@ class IAnimation;
 class AnimationRunner
 {
 public:
-    AnimationRunner(std::unique_ptr<NeoPixelBuffer> pixels) :
-        _pixels(std::move(pixels)),
+    AnimationRunner() :
         _stopRequested(false)
     {
         _lockNum = spin_lock_claim_unused(true);
         _setLock = spin_lock_init(_lockNum);
+    }
+
+    void AddPixels(std::unique_ptr<NeoPixelBuffer> pixels)
+    {
+        _pixelBuffers.push_back(std::move(pixels));
     }
 
     void Start();
@@ -30,8 +34,7 @@ private:
 
     void Worker();
 
-
-    std::unique_ptr<NeoPixelBuffer> _pixels;
+    std::vector<std::unique_ptr<NeoPixelBuffer>> _pixelBuffers;
 
     std::shared_ptr<IAnimation> _newAnimation;
 

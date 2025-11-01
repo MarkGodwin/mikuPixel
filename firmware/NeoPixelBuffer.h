@@ -8,8 +8,12 @@
 #include <array>
 #include <vector>
 #include <cmath>
+#include <functional>
 #include "NeoPixel.h"
 
+#include <memory>
+
+class DmaIrqManager;
 
 class NeoPixelFrame
 {
@@ -54,39 +58,59 @@ class NeoPixelFrame
         uint32_t _pixelCount;
 };
 
+
+class PixelPioProgram
+{
+    public:
+        PixelPioProgram(PIO pio);
+        ~PixelPioProgram();
+
+        PIO GetPio() const { return _pio; }
+        uint GetProgramOffset() const { return _programOffset; }
+
+        void InitProgram(uint stateMachine, uint pin, bool rgbw);
+
+    private:
+        PIO _pio;
+        uint _programOffset;
+};
+
 class NeoPixelBuffer
 {
     public:
-        NeoPixelBuffer(uint32_t dmaChannel, uint32_t irq, PIO pio, uint32_t stateMachine, uint32_t pixelPin, uint32_t pixelCount);
+        NeoPixelBuffer(std::shared_ptr<DmaIrqManager> irqManager, std::shared_ptr<PixelPioProgram> pixelProgram, uint32_t pixelPin, uint32_t pixelCount);
         ~NeoPixelBuffer();
 
-        NeoPixelFrame Swap()
+        void Swap()
         {
             _frontBuffer.swap(_backBuffer);
 
             sem_acquire_blocking(&_swapReady);
             dma_channel_set_read_addr(_dmaChannel, _frontBuffer.data(), true);
+        }
+
+        NeoPixelFrame GetCurrentFrame()
+        {
             return NeoPixelFrame(_backBuffer.data(), _frontBuffer.data(), _pixelCount);
         }
 
-
     private:
-
-        static void __isr Dma0CompleteHandler();
-        static void __isr Dma1CompleteHandler();
+        // Delete copy constructor and assignment operator
+        NeoPixelBuffer(const NeoPixelBuffer &) = delete;
+        NeoPixelBuffer &operator=(const NeoPixelBuffer &) = delete;
 
         static int64_t LatchDelayCompleteEntry(alarm_id_t id, void *userData);
         int64_t LatchDelayComplete();
 
+        std::shared_ptr<DmaIrqManager> _irqManager;
+        std::shared_ptr<PixelPioProgram> _pixelProgram;
+
         uint32_t _dmaChannel;
-        uint32_t _dmaMask;
-        uint32_t _irq;
-        PIO _pio;
         uint32_t _stateMachine;
-        uint32_t _programOffset;
 
         semaphore _swapReady;
 
+        uint32_t _pixelPin;
         uint32_t _pixelCount;
         std::vector<neopixel> _frontBuffer;
         std::vector<neopixel> _backBuffer;

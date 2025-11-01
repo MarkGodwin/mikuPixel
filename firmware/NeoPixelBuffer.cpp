@@ -3,89 +3,68 @@
 #include <string.h>
 #include "NeoPixelBuffer.h"
 #include "neopixel.pio.h"
+#include "mikuPixel.h"
+#include "DmaIrqManager.h"
 
-static NeoPixelBuffer *_dma0Buffer = nullptr;
-static NeoPixelBuffer *_dma1Buffer = nullptr;
 
-void __isr NeoPixelBuffer::Dma0CompleteHandler()
+PixelPioProgram::PixelPioProgram(PIO pio)
+:   _pio(pio)
 {
-    if (dma_hw->ints0 & 1)
-    {
-        // clear IRQ
-        dma_hw->ints0 = 1;
-        add_alarm_in_us(400, NeoPixelBuffer::LatchDelayCompleteEntry, _dma0Buffer, true);
-    }
+    _programOffset = pio_add_program(_pio, &neopixel_program);
+
 }
 
-void __isr NeoPixelBuffer::Dma1CompleteHandler()
+void PixelPioProgram::InitProgram(uint stateMachine, uint pin, bool rgbw)
 {
-    if (dma_hw->ints0 & 2)
-    {
-        // clear IRQ
-        dma_hw->ints0 = 2;
-        add_alarm_in_us(400, NeoPixelBuffer::LatchDelayCompleteEntry, _dma1Buffer, true);
-    }
+    neopixel_program_init(_pio, stateMachine, _programOffset, pin, rgbw);
 }
 
+PixelPioProgram::~PixelPioProgram()
+{
+    pio_remove_program(_pio, &neopixel_program, _programOffset);
+}
 
-NeoPixelBuffer::NeoPixelBuffer(uint32_t dmaChannel, uint32_t irq, PIO pio, uint32_t stateMachine, uint32_t pixelPin, uint32_t pixelCount)
-:   _dmaChannel(dmaChannel),
-    _dmaMask(1 << dmaChannel),
-    _irq(irq),
-    _pio(pio),
-    _stateMachine(stateMachine),
+NeoPixelBuffer::NeoPixelBuffer(std::shared_ptr<DmaIrqManager> irqManager, std::shared_ptr<PixelPioProgram> pixelProgram, uint32_t pixelPin, uint32_t pixelCount)
+:   _irqManager(std::move(irqManager)),
+    _pixelProgram(std::move(pixelProgram)),
+    _dmaChannel(dma_claim_unused_channel(true)),
+    _stateMachine(pio_claim_unused_sm(pixelProgram->GetPio(), true)),
+    _pixelPin(pixelPin),
     _pixelCount(pixelCount),
     _frontBuffer(pixelCount),
     _backBuffer(pixelCount)
 {
-    if(dmaChannel == 0)
-        ::_dma0Buffer = this;
-    else
-        ::_dma1Buffer = this;
-
-    //_frontBuffer = std::array<neopixel>(_pixelCount);
-    //_backBuffer = new neopixel[_pixelCount]();
-
-    _programOffset = pio_add_program(_pio, &neopixel_program);    
-    neopixel_program_init(_pio, _stateMachine, _programOffset, pixelPin, false);
+    // Attach the program to this buffer's state machine and output pin
+    _pixelProgram->InitProgram(_stateMachine, pixelPin, false);
 
     sem_init(&_swapReady, 1, 1);
 
     // Set up the DMA channel to pipe the bit data to the PIO program
-    dma_claim_mask(_dmaMask);
     auto config = dma_channel_get_default_config(_dmaChannel);
-    channel_config_set_dreq(&config, pio_get_dreq(_pio, _stateMachine, true));
+    channel_config_set_dreq(&config, pio_get_dreq(_pixelProgram->GetPio(), _stateMachine, true));
     dma_channel_configure(_dmaChannel,
                           &config,
-                          &_pio->txf[_stateMachine],
+                          &_pixelProgram->GetPio()->txf[_stateMachine],
                           NULL,
                           _pixelCount, // Each pixel value is a DMA_SIZE_32 word
                           false);
 
-    if(_irq == DMA_IRQ_0)
-        dma_channel_set_irq0_enabled(_dmaChannel, true);
-    else
-        dma_channel_set_irq1_enabled(_dmaChannel, true);
-    if(_dmaChannel == 0)
-        irq_set_exclusive_handler(_irq, Dma0CompleteHandler);
-    else if(_dmaChannel == 1)
-        irq_set_exclusive_handler(_irq, Dma1CompleteHandler);
+    _irqManager->AddDmaChannelHandler(_dmaChannel, [this]() {
+        // After the DMA is complete, there needs to be a delay to allow the pixels to latch
+        add_alarm_in_us(400, NeoPixelBuffer::LatchDelayCompleteEntry, this, true);
+    });
 
-    irq_set_enabled(_irq, true);
+
 }
 
 NeoPixelBuffer::~NeoPixelBuffer()
 {
+    DBG_PRINT("Destroying NeoPixelBuffer for PIN %d\n", _pixelPin);
     sem_acquire_blocking(&_swapReady);
 
-    irq_set_enabled(_irq, false);
-    if(_irq == DMA_IRQ_0)
-        dma_channel_set_irq0_enabled(_dmaChannel, false);
-    else
-        dma_channel_set_irq1_enabled(_dmaChannel, false);
-    dma_unclaim_mask(_dmaMask);
-
-    pio_remove_program(_pio, &neopixel_program, _programOffset);
+    _irqManager->RemoveDmaChannelHandler(_dmaChannel);
+    dma_channel_cleanup(_dmaChannel);
+    dma_channel_unclaim(_dmaChannel);
 }
 
 int64_t NeoPixelBuffer::LatchDelayCompleteEntry(alarm_id_t id, void *userData)

@@ -91,9 +91,20 @@ void AnimationRunner::Worker()
         auto frameStart = get_absolute_time();
 
         // Show the previous frame
-        auto frame = _pixels->Swap(); 
-        // Draw the current animation frame
-        auto frameDelay = currentAnimation ? currentAnimation->DrawFrame(frame, frameCounter) : 1000;
+        for(auto &pixelBuffer : _pixelBuffers)
+        {
+            pixelBuffer->Swap();
+        }
+        auto frameDelay = 1000;
+        if(currentAnimation)
+        {
+            // Draw the current animation frame to all pixel buffers for now...
+            // TODO: allow different animations per buffer
+            for(auto &pixelBuffer : _pixelBuffers)
+            {
+                frameDelay = currentAnimation->DrawFrame(pixelBuffer->GetCurrentFrame(), frameCounter);
+            }
+        }
         frameCounter++;
 
         // Wait until the previous frame has been shown for the required time
