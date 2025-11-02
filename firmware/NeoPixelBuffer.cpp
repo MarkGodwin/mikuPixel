@@ -2,27 +2,11 @@
 #include <stdio.h>
 #include <string.h>
 #include "NeoPixelBuffer.h"
-#include "neopixel.pio.h"
 #include "mikuPixel.h"
 #include "DmaIrqManager.h"
-
-
-PixelPioProgram::PixelPioProgram(PIO pio)
-:   _pio(pio)
-{
-    _programOffset = pio_add_program(_pio, &neopixel_program);
-
-}
-
-void PixelPioProgram::InitProgram(uint stateMachine, uint pin, bool rgbw)
-{
-    neopixel_program_init(_pio, stateMachine, _programOffset, pin, rgbw);
-}
-
-PixelPioProgram::~PixelPioProgram()
-{
-    pio_remove_program(_pio, &neopixel_program, _programOffset);
-}
+#include "IAnimation.h"
+#include "SpinLock.h"
+#include "PixelPioProgram.h"
 
 NeoPixelBuffer::NeoPixelBuffer(std::shared_ptr<DmaIrqManager> irqManager, std::shared_ptr<PixelPioProgram> pixelProgram, uint32_t pixelPin, uint32_t pixelCount)
 :   _irqManager(std::move(irqManager)),
@@ -32,8 +16,14 @@ NeoPixelBuffer::NeoPixelBuffer(std::shared_ptr<DmaIrqManager> irqManager, std::s
     _pixelPin(pixelPin),
     _pixelCount(pixelCount),
     _frontBuffer(pixelCount),
-    _backBuffer(pixelCount)
+    _backBuffer(pixelCount),
+    _animationFrame(0),
+    _nextFrameSwitch(0)
 {
+    _animationLockNum = spin_lock_claim_unused(true);
+    _animationLock = spin_lock_init(_animationLockNum);
+
+
     // Attach the program to this buffer's state machine and output pin
     _pixelProgram->InitProgram(_stateMachine, pixelPin, false);
 
@@ -81,3 +71,36 @@ int64_t NeoPixelBuffer::LatchDelayComplete()
     return 0;
 }
 
+void NeoPixelBuffer::SetAnimation(std::shared_ptr<IAnimation> animation)
+{
+    SpinLock lock(_animationLock);
+    __compiler_memory_barrier();
+    _newAnimation = std::move(animation);
+}
+
+void NeoPixelBuffer::DrawFrame(uint32_t frameCounter)
+{
+    {
+        SpinLock lock(_animationLock);
+        __compiler_memory_barrier();
+        if(_newAnimation)
+        {
+            _currentAnimation = std::move(_newAnimation);
+            _animationFrame = 0;
+            _nextFrameSwitch = frameCounter;
+        }
+        __compiler_memory_barrier();
+    }
+
+
+    if(_currentAnimation && frameCounter == _nextFrameSwitch)
+    {
+        // Show the previous frame
+        Swap();
+
+        // Draw the current animation frame
+        auto frameDelay = _currentAnimation->DrawFrame(GetCurrentFrame(), _animationFrame);
+        _animationFrame++;
+        _nextFrameSwitch = frameCounter + (frameDelay / 16);
+    }
+}

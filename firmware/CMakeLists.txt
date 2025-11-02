@@ -9,6 +9,7 @@ pico_sdk_init()
 add_executable(miku2040
   mikuPixel.cpp
   NeoPixelBuffer.cpp
+  PixelPioProgram.cpp
   ColourUtils.cpp
   DmaIrqManager.cpp
   deviceConfig.cpp

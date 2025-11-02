@@ -140,5 +140,5 @@ uint32_t PixelStormAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCount
         frame.SetPixel(i, currentBuffer[pos.y][pos.x]);//.gammaCorrected());
     }
 
-    return 1000 / 120;
+    return 1000 / 60;
 }

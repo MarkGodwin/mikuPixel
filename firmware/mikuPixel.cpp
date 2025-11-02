@@ -10,6 +10,7 @@
 #include <string.h>
 #include <memory>
 
+#include "PixelPioProgram.h"
 #include "NeoPixelBuffer.h"
 #include "DmaIrqManager.h"
 #include "MikuSignatureSmall.h"
@@ -72,18 +73,24 @@ int main()
 
     auto irqManager = std::make_shared<DmaIrqManager>(DMA_IRQ_0);
     auto pixelProgram =  std::make_shared<PixelPioProgram>(pio0);
-    auto neopixels = std::make_unique<NeoPixelBuffer>(irqManager, pixelProgram, PIXEL_PIN, PIXEL_COUNT);
-    auto aux1Neopixels = std::make_unique<NeoPixelBuffer>(irqManager, pixelProgram, AUX3_PIXEL_PIN, 200);
+    auto neopixels = std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, PIXEL_PIN, PIXEL_COUNT);
+    auto aux1Neopixels = std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, AUX1_PIXEL_PIN, 100);
+    auto aux2Neopixels = std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, AUX2_PIXEL_PIN, 100);
+    auto aux3Neopixels = std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, AUX3_PIXEL_PIN, 100);
 
     auto animationRunner = std::make_shared<AnimationRunner>();
-    animationRunner->AddPixels(std::move(neopixels));
-    animationRunner->AddPixels(std::move(aux1Neopixels));
+    animationRunner->AddPixels(neopixels);
+    animationRunner->AddPixels(aux1Neopixels);
+    animationRunner->AddPixels(aux2Neopixels);
+    animationRunner->AddPixels(aux3Neopixels);
+
 
     // Turn of all pixels initially
-    animationRunner->SetAnimation(std::make_unique<PixelMapperAnimation>(200, 5));
+    neopixels->SetAnimation(std::make_unique<PixelMapperAnimation>(20));
+    aux1Neopixels->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 0, 300));
+    aux2Neopixels->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 100, 300));
+    aux3Neopixels->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 200, 300));
     animationRunner->Start();
-
-    sleep_ms(40000); // Wait for USB serial to connect
 
     // Store flash settings at the very top of Flash memory
     // ALL STORED DATA WILL BE LOST IF THESE ARE CHANGED
@@ -93,7 +100,7 @@ int main()
 
     DBG_PUT("Starting MikuLight...\n");
 
-    auto mikuLight = std::make_shared<MikuLight>(config, animationRunner);
+    auto mikuLight = std::make_shared<MikuLight>(config, neopixels);
 
     mikuLight->LoadConfig();
 

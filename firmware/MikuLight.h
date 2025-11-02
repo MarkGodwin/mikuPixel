@@ -1,18 +1,18 @@
 #pragma once
 
 #include "deviceConfig.h"
-#include "AnimationRunner.h"
 #include <functional>
 #include "scheduler.h"
 
 class MqttClient;
+class NeoPixelBuffer;
 
 class MikuLight
 {
 public:
     MikuLight(
         std::shared_ptr<DeviceConfig> deviceConfig,
-        std::shared_ptr<AnimationRunner> animationRunner
+        std::shared_ptr<NeoPixelBuffer> mikuPixels
     );
 
     const std::vector<std::tuple<std::string,std::string>> &GetAvailableAnimations() const;
@@ -38,7 +38,7 @@ private:
     }
     
 
-    std::shared_ptr<AnimationRunner> _animationRunner;
+    std::shared_ptr<NeoPixelBuffer> _mikuPixels;
     std::shared_ptr<DeviceConfig> _deviceConfig;
     std::shared_ptr<MqttClient> _mqttClient;
     ScheduledTimer _saveTimer; // Only save state after 60 seconds, to avoid flash wear

@@ -36,6 +36,6 @@ uint32_t MarqueeAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCounter)
         frame.SetPixel(i, GridBuffer[PixelPositions[i].y][PixelPositions[i].x]);
     }
 
-    return 10;
+    return 1000 / 60;
 
 }

@@ -6,7 +6,7 @@
 
 uint32_t WelcomeAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCounter)
 {
-    for(uint32_t i = 0; i < _pixelCount; ++i)
+    for(uint32_t i = 0; i < frame.GetPixelCount(); ++i)
     {
         int col = (PixelPositions[i].y + frameCounter * 4) & 255;
         col -= (255 - 32);

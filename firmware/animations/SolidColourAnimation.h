@@ -11,7 +11,7 @@ public:
 
     virtual uint32_t DrawFrame(NeoPixelFrame frame, uint32_t frameCounter) override
     {
-        for(auto i = 0; i < PIXEL_COUNT; i++)
+        for(auto i = 0; i < frame.GetPixelCount(); i++)
         {
             frame.SetPixel(i, _colour);
         }

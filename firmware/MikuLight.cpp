@@ -2,6 +2,7 @@
 #include "mikuPixel.h"
 #include "MikuLight.h"
 #include <algorithm>
+#include "NeoPixelBuffer.h"
 
 #include "animations/PixelMapperAnimation.h"
 #include "animations/SolidColourAnimation.h"
@@ -19,9 +20,9 @@
 
 MikuLight::MikuLight(
     std::shared_ptr<DeviceConfig> deviceConfig,
-    std::shared_ptr<AnimationRunner> animationRunner)
+    std::shared_ptr<NeoPixelBuffer> mikuPixels)
     : _deviceConfig(std::move(deviceConfig)),
-    _animationRunner(std::move(animationRunner)),
+    _mikuPixels(std::move(mikuPixels)),
     _animationNames(),
     _saveTimer([this] () { return SaveState(); }, 0),
     // Register built-in animations
@@ -32,8 +33,8 @@ MikuLight::MikuLight(
         {"fastcycle", "Miku Part Cycle Fast", []() { return std::make_unique<MikuPartCycleAnimation>(8); }},
         {"sweep", "Miku Sweep", []() { return std::make_unique<MikuSweepAnimation>(); }},
         {"colsweep", "Colour Sweep", []() { return std::make_unique<ColourSweepAnimation>(neopixel(0,100,100)); }},
-        {"welcome", "Welcome Sweep", []() { return std::make_unique<WelcomeAnimation>(PIXEL_COUNT); }},
-        {"mapper", "LED Mapper", []() { return std::make_unique<PixelMapperAnimation>(PIXEL_COUNT, 30); }},
+        {"welcome", "Welcome Sweep", []() { return std::make_unique<WelcomeAnimation>(); }},
+        {"mapper", "LED Mapper", []() { return std::make_unique<PixelMapperAnimation>(30); }},
         {"ping", "Wifi Ping", []() { return std::make_unique<PingAnimation>(); }},
         {"drops", "Random Drops", []() { return std::make_unique<RandomDropsAnimation>(); }},
         {"raindrops", "Pixel Storm", []() { return std::make_unique<PixelStormAnimation>(false); }},
@@ -96,7 +97,7 @@ void MikuLight::SetRgb(int r, int g, int b)
     r = std::clamp(r, 0, 255);
     g = std::clamp(g, 0, 255);
     b = std::clamp(b, 0, 255);
-    _animationRunner->SetAnimation(std::make_shared<SolidColourAnimation>(neopixel(r, g, b).gammaCorrected()));
+    _mikuPixels->SetAnimation(std::make_shared<SolidColourAnimation>(neopixel(r, g, b).gammaCorrected()));
 
     auto [h, s, br] = ::RGBtoHSB(r, g, b);
 
@@ -142,7 +143,7 @@ bool MikuLight::ActivatePattern(int patternId)
 void MikuLight::SetMikuBrightness(int brightness)
 {
     brightness = std::clamp(brightness, 0, 255);
-    _animationRunner->SetAnimation(std::make_shared<SolidMikuAnimation>(brightness));
+    _mikuPixels->SetAnimation(std::make_shared<SolidMikuAnimation>(brightness));
 
     if(brightness > 0)
     {
@@ -175,7 +176,7 @@ bool MikuLight::StartAnimation(int animationId, bool force)
     
     auto &[_sn, _dn, factory] = _animationFactories[animationId];
     DBG_PRINT("Starting animation: %s (%s)\n", _dn.c_str(), _sn.c_str());
-    _animationRunner->SetAnimation(std::move(factory()));
+    _mikuPixels->SetAnimation(std::move(factory()));
     _lightConfig.state = LightState::Animation;
     _lightConfig.animationId = animationId;
 
