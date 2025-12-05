@@ -160,24 +160,26 @@ class LEDWindow:
 # ===================================================================
 # MAIN LED PROCESSING LOOP
 # ===================================================================
-def process_video(video_path, output_csv, num_leds, led_on_ms=240, threshold=200):
+def process_video(video_path, output_csv, num_leds, led_on_ms=240, threshold=245):
 
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS)
+    print("FPS:", fps)
     ms_per_frame = 1000.0 / fps
-    frames_per_led = int(round(led_on_ms / ms_per_frame))
+    frames_per_led = (led_on_ms / ms_per_frame)
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
     start_index = choose_start_frame(video_path)
     print("Start frame:", start_index)
+    print("Frames per LED:", frames_per_led)
 
     editor = LEDWindow()
     results = []
 
     led = 0
     while led < num_leds:
-        fstart = start_index + ((led * frames_per_led + 1) * 98 // 100) + 2
-        fend = min(fstart + frames_per_led - 4, total_frames)
+        fstart = int(start_index + ((led * frames_per_led ))) + 2
+        fend = min(int(fstart + frames_per_led) - 4, total_frames)
 
         best_area = None
         best_point = None

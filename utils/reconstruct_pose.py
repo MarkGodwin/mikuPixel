@@ -30,11 +30,19 @@ from scipy.interpolate import interp1d
 # ---------------------------
 VIDEO_W = 1080        # video width in pixels (portrait)
 VIDEO_H = 1920        # video height in pixels
-EQUIV_F_MM = 58.0     # 24 mm equivalent (iPhone main 1x) - SET TO 60 FOR NOW, NEEDS CALIBRATION
+EQUIV_F_MM = 56.56    # 24 mm equivalent (iPhone main 1x) - SET TO 60 FOR NOW, NEEDS CALIBRATION
 
 # RANSAC params for essential matrix
 RANSAC_THRESH = 1.0   # pixels
 RANSAC_CONF = 0.999
+
+# Tilt correction: rotation around X-axis in degrees to make tree vertical
+# Set to 0 if no tilt correction needed (for future images with no camera tilt)
+TILT_CORRECTION_DEG = 90.0
+
+# Camera distortion coefficients (from calibrate_camera.py)
+# Format: [k1, k2, p1, p2, k3] where k* are radial distortion and p* are tangential
+DISTORTION_COEFFS = np.array([0.0, 0.0, 0.0, 0.0, 0.0], dtype=float)  # Replace with actual values
 
 # NOTE: If you're getting good validation (R12 angle < 10°) but wrong camera separation angles,
 # the issue is likely that the coordinate system of the CSV files doesn't match VIDEO_W x VIDEO_H.
@@ -80,7 +88,72 @@ def build_K_from_equiv_fov(equiv_f_mm, img_w, img_h):
     K = np.array([[fx, 0.0, cx],
                   [0.0, fy, cy],
                   [0.0, 0.0, 1.0]], dtype=float)
+    
+
+    K = np.array([[1.66426938e+03, 0.00000000e+00, 5.48494196e+02],
+                [0.00000000e+00, 1.66938568e+03, 9.58265889e+02],
+                [0.00000000e+00, 0.00000000e+00, 1.00000000e+00]])
+
     return K
+
+# def apply_tilt_correction(points_dict, tilt_deg):
+#     """
+#     Rotate points around X-axis to correct for camera tilt.
+    
+#     Args:
+#         points_dict: dict of led_id -> (x, y, z)
+#         tilt_deg: rotation angle in degrees (positive rotates around +X axis)
+    
+#     Returns:
+#         dict of led_id -> rotated (x, y, z)
+#     """
+#     if tilt_deg == 0:
+#         return points_dict
+    
+#     # Create rotation matrix around X-axis
+#     angle_rad = np.radians(tilt_deg)
+#     cos_a = np.cos(angle_rad)
+#     sin_a = np.sin(angle_rad)
+    
+#     R_x = np.array([[1.0, 0.0, 0.0],
+#                     [0.0, cos_a, -sin_a],
+#                     [0.0, sin_a, cos_a]], dtype=float)
+    
+#     # Apply rotation to all points
+#     rotated = {}
+#     for led_id, pt in points_dict.items():
+#         if pt is not None:
+#             rotated[led_id] = (R_x @ pt).astype(float)
+#         else:
+#             rotated[led_id] = pt
+    
+#     return rotated
+
+def undistort_points(points_dict, K, distortion_coeffs):
+    """
+    Undistort image points using camera distortion coefficients.
+    
+    Args:
+        points_dict: dict of led_id -> (x, y) or None
+        K: camera intrinsic matrix (3x3)
+        distortion_coeffs: distortion coefficients [k1, k2, p1, p2, k3]
+    
+    Returns:
+        dict of led_id -> undistorted (x, y) or None
+    """
+    undistorted = {}
+    
+    for led_id, pt in points_dict.items():
+        if pt is None:
+            undistorted[led_id] = None
+        else:
+            # Reshape for undistortPoints (needs Nx1x2 format)
+            pt_reshaped = pt.reshape(1, 1, 2).astype(np.float32)
+            # Undistort the point
+            pt_undist = cv2.undistortPoints(pt_reshaped, K, distortion_coeffs, P=K)
+            undistorted[led_id] = pt_undist[0, 0].astype(np.float32)
+    
+    return undistorted
 
 def load_csv_file(path):
     """
@@ -105,7 +178,7 @@ def load_csv_file(path):
                 pts[idx] = np.array([x, y], dtype=float)
     return pts
 
-def collect_views_from_files(pattern="tree-*-*.csv"):
+def collect_views_from_files(pattern="tree-*-*.csv", K=None, distortion_coeffs=None):
     files = sorted(glob.glob(pattern))
     if not files:
         raise FileNotFoundError("No CSV files found matching pattern.")
@@ -119,6 +192,11 @@ def collect_views_from_files(pattern="tree-*-*.csv"):
         strand = int(m.group(2))
         view_id = cam  # we will merge strands into same camera index
         pts = load_csv_file(fn)
+        
+        # Apply undistortion if coefficients are provided
+        if K is not None and distortion_coeffs is not None:
+            pts = undistort_points(pts, K, distortion_coeffs)
+        
         # offset led index by strand*100
         pts = {i + 100*strand: p for i,p in pts.items()}
         if view_id not in views:
@@ -168,12 +246,17 @@ def estimate_pose_between_views(ptsA_dict, ptsB_dict, K):
     # recoverPose returns t up to scale; R is 3x3, t is 3x1
     return R, t, mask_pose, ptsA, ptsB, mask
 
+def convert_pose_to_world(R_prev, C_prev, R_rel, t_rel):
+    R_new = R_rel @ R_prev
+    C_new = C_prev - R_new.T @ t_rel
+    return R_new, C_new
+
 # ---------------------------
 # Triangulate with two views and return Nx3 points in world coords
 # ---------------------------
 def triangulate_pair(K, R1, t1, pts1, R2, t2, pts2):
     # Build projection matrices P = K * [R|t]
-    P1 = K @ np.hstack((np.eye(3), np.zeros((3,1))))
+    P1 = K @ np.hstack((R1, t1))
     P2 = K @ np.hstack((R2, t2))
 
     # cv2.triangulatePoints expects 2xN arrays of homogeneous pixel coords
@@ -198,47 +281,84 @@ def reprojection_error(K, R, t, X3d, pts2d):
     return err
 
 # ---------------------------
-# Interpolate missing along each string (0..99,100..199,200..299)
+# Select best points from multiple triangulations with interpolation
 # ---------------------------
-def interpolate_along_strings(points_dict, total_leds=300):
-    # points_dict: led -> (x,y,z) or None
-    pts = np.array([points_dict.get(i, None) if points_dict.get(i, None) is not None else np.array([np.nan,np.nan,np.nan]) for i in range(total_leds)])
-    for s in range(3):
-        start = s*100
-        end = start+100
-        seg = pts[start:end]
-        xs = seg[:,0]
-        ys = seg[:,1]
-        zs = seg[:,2]
-        idx = np.arange(start,end)
-        good = ~np.isnan(xs)
-        # if good.sum() >= 2:
-        #     f_x = interp1d(idx[good], xs[good], kind='linear', bounds_error=False, fill_value='extrapolate')
-        #     f_y = interp1d(idx[good], ys[good], kind='linear', bounds_error=False, fill_value='extrapolate')
-        #     f_z = interp1d(idx[good], zs[good], kind='linear', bounds_error=False, fill_value='extrapolate')
-        #     for i in range(start,end):
-        #         if np.isnan(pts[i,0]):
-        #             pts[i,0] = float(f_x(i))
-        #             pts[i,1] = float(f_y(i))
-        #             pts[i,2] = float(f_z(i))
-        # else:
-        #     # not enough knowns: leave as NaN
-        #     pass
-    # return dict
-    out = {}
-    for i in range(total_leds):
-        if np.any(np.isnan(pts[i])):
-            out[i] = None
-        else:
-            out[i] = pts[i]
-    return out
+def select_best_points_with_interpolation(recon_by_pair, all_led_ids, total_leds=300):
+    """
+    For each LED, select the best triangulation from available pairs.
+    For missing LEDs, interpolate and extrapolate within each string (0-99, 100-199, 200-299).
+    
+    Strategy: Use median of available triangulations (robust to outliers).
+    Uses scipy.interpolate.interp1d with extrapolation for smooth reconstruction.
+    """
+    
+    # Collect all triangulations for each LED
+    led_triangulations = {}
+    for led_id in all_led_ids:
+        led_triangulations[led_id] = []
+        for pair_recon in recon_by_pair.values():
+            if led_id in pair_recon:
+                led_triangulations[led_id].append(pair_recon[led_id])
+    
+    # Select best point for each LED (median of available triangulations)
+    best_points_raw = {}
+    for led_id in sorted(all_led_ids):
+        candidates = led_triangulations[led_id]
+        if len(candidates) > 0:
+            # Use median of all triangulations as robust estimate
+            candidates_arr = np.array(candidates)
+            best_points_raw[led_id] = np.median(candidates_arr, axis=0)
+    
+    # Interpolate and extrapolate for each string
+    best_points = {}
+    for string_idx in range(3):
+        start_id = string_idx * 100
+        end_id = start_id + 100
+        
+        # Build array with NaN for missing points
+        pts = np.full((end_id - start_id, 3), np.nan)
+        available_indices = []
+        available_pts = []
+        
+        for local_idx in range(end_id - start_id):
+            global_id = start_id + local_idx
+            if global_id in best_points_raw:
+                pts[local_idx] = best_points_raw[global_id]
+                available_indices.append(local_idx)
+                available_pts.append(best_points_raw[global_id])
+        
+        # If we have at least 2 points, interpolate/extrapolate for all
+        if len(available_indices) >= 2:
+            available_indices = np.array(available_indices)
+            available_pts = np.array(available_pts)
+            
+            # Interpolate and extrapolate for x, y, z separately
+            idx_all = np.arange(end_id - start_id)
+            
+            for dim in range(3):  # x, y, z
+                f_interp = interp1d(available_indices, available_pts[:, dim], 
+                                   kind='linear', bounds_error=False, fill_value='extrapolate')
+                pts[:, dim] = f_interp(idx_all)
+        
+        # Store interpolated points
+        for local_idx in range(end_id - start_id):
+            global_id = start_id + local_idx
+            if not np.any(np.isnan(pts[local_idx])):
+                best_points[global_id] = pts[local_idx]
+    
+    return best_points
 
 # ---------------------------
 # Main pipeline
 # ---------------------------
 def main():
     print("Loading CSV views...")
-    cams, cam_ids = collect_views_from_files("tree-*-*.csv")
+    
+    # Build K matrix
+    K = build_K_from_equiv_fov(EQUIV_F_MM, VIDEO_W, VIDEO_H)
+    
+    # Load and undistort points
+    cams, cam_ids = collect_views_from_files("tree-*-*.csv", K=K, distortion_coeffs=DISTORTION_COEFFS)
     
     # Diagnostic: check coordinate ranges
     print("\nCoordinate ranges in CSV files:")
@@ -253,9 +373,6 @@ def main():
             print(f"    Y range: [{pts[:,1].min():.1f}, {pts[:,1].max():.1f}]")
             print(f"    Expected range: [0, {VIDEO_W}] x [0, {VIDEO_H}]")
     print()
-
-    # Build K from 24mm equivalent
-    K = build_K_from_equiv_fov(EQUIV_F_MM, VIDEO_W, VIDEO_H)
 
     print("K:\n", K)
     print(f"Intrinsic parameters from {EQUIV_F_MM}mm equivalent:")
@@ -280,6 +397,26 @@ def main():
         except Exception as e:
             print(f"  Warning: Could not estimate pose cam0->cam{cam_id}: {e}")
 
+    # # Apply tilt correction to all camera poses if needed
+    # if TILT_CORRECTION_DEG != 0:
+    #     print(f"\nApplying tilt correction: {TILT_CORRECTION_DEG}° rotation around X-axis at world origin")
+    #     angle_rad = np.radians(TILT_CORRECTION_DEG)
+    #     cos_a = np.cos(angle_rad)
+    #     sin_a = np.sin(angle_rad)
+    #     R_x = np.array([[1.0, 0.0, 0.0],
+    #                     [0.0, cos_a, -sin_a],
+    #                     [0.0, sin_a, cos_a]], dtype=float)
+        
+    # #     for cam_id in poses.keys():
+    #     R, t = poses[0]
+            
+    #     R_corrected = R @ R_x.T
+    #     t_corrected = R_x @ t
+            
+    #     poses[0] = (R_corrected, t_corrected)
+
+    #validate_poses(poses)
+
     # Analyze and print camera positions
     print("\n" + "="*60)
     print("CAMERA POSITION ANALYSIS")
@@ -290,18 +427,12 @@ def main():
     cam_z_dict = {}
     
     for cam_id in cam_ids:
-        if cam_id == cam_ids[0]:
-            # Reference camera at origin
-            pos = np.array([0.0, 0.0, 0.0])
-            z_dir = np.array([0.0, 0.0, 1.0])
-            print(f"\nCamera {cam_id} (reference frame):")
-        else:
-            R, t = poses[cam_id]
-            # Position in world coords: -R.T @ t
-            pos = -R.T @ t
-            # Looking direction (transform cam local Z to world): R.T @ [0,0,1]
-            z_dir = R.T @ np.array([[0.0], [0.0], [1.0]])
-            print(f"\nCamera {cam_id}:")
+        R, t = poses[cam_id]
+        # Position in world coords: -R.T @ t
+        pos = -R.T @ t
+        # Looking direction (transform cam local Z to world): R.T @ [0,0,1]
+        z_dir = R.T @ np.array([[0.0], [0.0], [1.0]])
+        print(f"\nCamera {cam_id}:")
         
         cam_positions_dict[cam_id] = pos
         cam_z_dict[cam_id] = z_dir
@@ -311,49 +442,14 @@ def main():
     
     print("="*60 + "\n")
 
-    # Initialize per-pair reconstruction dictionary
-    recon_by_pair = {}  # {(cam_i_id, cam_j_id): {led_id: 3d_point}}
-    
-    # Validate cam1-cam2 pose consistency
-    if len(cam_ids) >= 3:
-        print("POSE VALIDATION:")
-        print("-" * 60)
-        
-        R01, t01 = poses[cam_ids[1]]
-        R02, t02 = poses[cam_ids[2]]
-        
-        # Expected pose from chaining: cam1 -> cam0 -> cam2
-        # R12 (cam1 to cam2) = R02 @ R01.T
-        # t12 (cam1 to cam2) = t02 - R02 @ R01.T @ t01
-        R12_expected = R02 @ R01.T
-        t12_expected = t02 - R02 @ R01.T @ t01
-        
-        print(f"\nExpected R12 (from chain):")
-        print(R12_expected)
-        print(f"Expected t12 (from chain):")
-        print(t12_expected.flatten())
-        
-        # Direct pose from cam1-cam2
-        if (cam_ids[1], cam_ids[2]) in recon_by_pair:
-            print(f"\nDirect cam{cam_ids[1]}-cam{cam_ids[2]} triangulation exists")
-            print(f"Num points: {len(recon_by_pair[(cam_ids[1], cam_ids[2])])}")
-        
-        print("-" * 60 + "\n")
-
-    # Build projection matrices for all cameras
-    proj_matrices = {}
-    proj_matrices[cam_ids[0]] = K @ np.hstack((np.eye(3), np.zeros((3,1))))
-    
-    for i in range(1, len(cams)):
-        cam_id = cam_ids[i]
-        R, t = poses[cam_id]
-        proj_matrices[cam_id] = K @ np.hstack((R, t))
-
     # Triangulate points that exist in pairs
     # Build map led->measurement lists
     led_ids = sorted(set().union(*[set(cam.keys()) for cam in cams]))
     num_pairs = 0
     
+    # Initialize per-pair reconstruction dictionary
+    recon_by_pair = {}
+
     for i in range(len(cams)):
         for j in range(i + 1, len(cams)):
             cam_i_id = cam_ids[i]
@@ -369,20 +465,11 @@ def main():
                 # Get poses relative to cam0
                 R_i, t_i = poses[cam_i_id]
                 R_j, t_j = poses[cam_j_id]
-                
-                # For triangulation, we need cam_i at origin
-                # Transform: R_j_in_i = R_j @ R_i.T, t_j_in_i = t_j - R_j @ R_i.T @ t_i
-                R_j_in_i = R_j @ R_i.T
-                t_j_in_i = t_j - R_j @ R_i.T @ t_i
-                
+               
                 # Triangulate in cam_i's local frame
-                Xij_in_i = triangulate_pair(K, np.eye(3), np.zeros((3, 1)), pts_i_arr, R_j_in_i, t_j_in_i, pts_j_arr)
+                Xij_world = triangulate_pair(K, R_i, t_i, pts_i_arr, R_j, t_j, pts_j_arr)
                 
-                # Transform back to world frame (where cam0 is at origin)
-                # World point = R_i.T @ (X_in_i) + (-R_i.T @ t_i)
-                cam_i_world_pos = -R_i.T @ t_i
-                Xij_world = (R_i.T @ Xij_in_i.T).T + cam_i_world_pos.flatten()
-                
+               
                 # Store per-pair reconstruction
                 pair_key = (cam_i_id, cam_j_id)
                 recon_by_pair[pair_key] = {}
@@ -402,10 +489,14 @@ def main():
         print("No reconstructed points available.")
         return
 
-    # Visualize - show each camera pair reconstruction in different color
+    # Select best points from multiple triangulations and interpolate missing
+    best_points = select_best_points_with_interpolation(recon_by_pair, all_led_ids)
+    print(f"Selected best points: {len(best_points)} total points (including interpolated)")
+    
+    # Visualize - show best points and individual camera pair reconstructions
     traces = []
     
-    # Define colors for each pair
+    # Add per-pair reconstructions (semi-transparent for comparison)
     pair_colors = ['red', 'green', 'blue', 'magenta', 'cyan', 'yellow', 'orange', 'purple', 'brown', 'pink']
     
     for pair_idx, (pair_key, recon_pair) in enumerate(sorted(recon_by_pair.items())):
@@ -423,15 +514,33 @@ def main():
         
         traces.append(go.Scatter3d(
             x=xs_pair, y=ys_pair, z=zs_pair, 
-            mode='markers+text',
-            marker=dict(size=4, color=color),
-            text=labels_pair, 
-            textposition='top center',
+            mode='markers',
+            marker=dict(size=3, color=color, opacity=0.5),
             name=f'Cam{cam_i_id}-Cam{cam_j_id}',
             showlegend=True
         ))
     
-    # Create figure with per-pair LED points
+    # Add best selected points (larger, opaque, white)
+    xs, ys, zs, labels = [], [], [], []
+    for led_id in sorted(best_points.keys()):
+        p = best_points[led_id]
+        xs.append(float(p[0]))
+        ys.append(float(p[1]))
+        zs.append(float(p[2]))
+        labels.append(str(led_id))
+    
+    traces.append(go.Scatter3d(
+        x=xs, y=ys, z=zs, 
+        mode='markers+text',
+        marker=dict(size=6, color='white', opacity=1.0),
+        text=labels, 
+        textposition='top center',
+        name='Best Points (Median)',
+        showlegend=True
+    ))
+
+    
+    # Create figure with best LED points and per-pair source data
 
     # Add camera positions and viewing directions
     # Generate distinct colors for cameras
@@ -461,7 +570,7 @@ def main():
                               name='Camera positions'))
     
     # Add viewing direction vectors (arrows from camera along Z-axis)
-    arrow_scale = 0.25  # scale factor for visibility
+    arrow_scale = 0.2  # scale factor for visibility
     
     for idx, cam_id in enumerate(cam_ids):
         pos = cam_positions_dict[cam_id]
@@ -485,6 +594,16 @@ def main():
     fig.update_layout(title="Reconstructed LEDs with Camera Positions and Viewing Directions",
                       scene=dict(aspectmode='data'), width=1280, height=1280)
     fig.show()
+    
+    # Output best points to CSV
+    output_csv = "reconstructed_leds.csv"
+    with open(output_csv, 'w', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['led_id', 'x', 'y', 'z'])
+        for led_id in sorted(best_points.keys()):
+            p = best_points[led_id]
+            writer.writerow([led_id, f"{p[0]:.6f}", f"{p[1]:.6f}", f"{p[2]:.6f}"])
+    print(f"Wrote {len(best_points)} best points to {output_csv}")
 
 if __name__ == "__main__":
     main()
