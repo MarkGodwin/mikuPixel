@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-calibrate_focal_length.py
+guess_camera_intrinsics.py
 
 Performs binary search to find the optimal EQUIV_F_MM by comparing pose consistency.
 

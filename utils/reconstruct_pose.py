@@ -30,19 +30,23 @@ from scipy.interpolate import interp1d
 # ---------------------------
 VIDEO_W = 1080        # video width in pixels (portrait)
 VIDEO_H = 1920        # video height in pixels
-EQUIV_F_MM = 56.56    # 24 mm equivalent (iPhone main 1x) - SET TO 60 FOR NOW, NEEDS CALIBRATION
+EQUIV_F_MM = 56.56    # Equivalent (iPhone main 1x) - from guess_camera_intrinsics.py
 
 # RANSAC params for essential matrix
 RANSAC_THRESH = 1.0   # pixels
 RANSAC_CONF = 0.999
 
-# Tilt correction: rotation around X-axis in degrees to make tree vertical
-# Set to 0 if no tilt correction needed (for future images with no camera tilt)
-TILT_CORRECTION_DEG = 90.0
+# Camera 0 tilt correction around x axis
+TILT_CORRECTION_DEG = -10.0
+
+# Camera intrinsics:
+CAMERA_INTRINSICS = np.array([[1.66426938e+03, 0.00000000e+00, 5.48494196e+02],
+                              [0.00000000e+00, 1.66938568e+03, 9.58265889e+02],
+                              [0.00000000e+00, 0.00000000e+00, 1.00000000e+00]])
 
 # Camera distortion coefficients (from calibrate_camera.py)
 # Format: [k1, k2, p1, p2, k3] where k* are radial distortion and p* are tangential
-DISTORTION_COEFFS = np.array([0.0, 0.0, 0.0, 0.0, 0.0], dtype=float)  # Replace with actual values
+DISTORTION_COEFFS = np.array([ 0.07302748,  1.36486072, -0.00787496,  0.00451939, -3.79616052], dtype=float)  # Replace with actual values
 
 # NOTE: If you're getting good validation (R12 angle < 10°) but wrong camera separation angles,
 # the issue is likely that the coordinate system of the CSV files doesn't match VIDEO_W x VIDEO_H.
@@ -90,44 +94,8 @@ def build_K_from_equiv_fov(equiv_f_mm, img_w, img_h):
                   [0.0, 0.0, 1.0]], dtype=float)
     
 
-    K = np.array([[1.66426938e+03, 0.00000000e+00, 5.48494196e+02],
-                [0.00000000e+00, 1.66938568e+03, 9.58265889e+02],
-                [0.00000000e+00, 0.00000000e+00, 1.00000000e+00]])
 
     return K
-
-# def apply_tilt_correction(points_dict, tilt_deg):
-#     """
-#     Rotate points around X-axis to correct for camera tilt.
-    
-#     Args:
-#         points_dict: dict of led_id -> (x, y, z)
-#         tilt_deg: rotation angle in degrees (positive rotates around +X axis)
-    
-#     Returns:
-#         dict of led_id -> rotated (x, y, z)
-#     """
-#     if tilt_deg == 0:
-#         return points_dict
-    
-#     # Create rotation matrix around X-axis
-#     angle_rad = np.radians(tilt_deg)
-#     cos_a = np.cos(angle_rad)
-#     sin_a = np.sin(angle_rad)
-    
-#     R_x = np.array([[1.0, 0.0, 0.0],
-#                     [0.0, cos_a, -sin_a],
-#                     [0.0, sin_a, cos_a]], dtype=float)
-    
-#     # Apply rotation to all points
-#     rotated = {}
-#     for led_id, pt in points_dict.items():
-#         if pt is not None:
-#             rotated[led_id] = (R_x @ pt).astype(float)
-#         else:
-#             rotated[led_id] = pt
-    
-#     return rotated
 
 def undistort_points(points_dict, K, distortion_coeffs):
     """
@@ -216,10 +184,10 @@ def collect_views_from_files(pattern="tree-*-*.csv", K=None, distortion_coeffs=N
     return cams, cam_ids
 
 # ---------------------------
-# Core: estimate pose between cam0 and camX using essential matrix
+# Core: estimate pose between cam A and cam B using essential matrix
 # ---------------------------
 def estimate_pose_between_views(ptsA_dict, ptsB_dict, K):
-    # collect correspondences for same LED indices
+    # collect correspondences for same LED indices visible to each camera
     ids = sorted(set(ptsA_dict.keys()) & set(ptsB_dict.keys()))
     ptsA = []
     ptsB = []
@@ -235,7 +203,6 @@ def estimate_pose_between_views(ptsA_dict, ptsB_dict, K):
     if len(ptsA) < 8:
         raise RuntimeError("Not enough correspondences between views for pose estimation: need >=8, got {}".format(len(ptsA)))
 
-    # Normalize by K (cv2.findEssentialMat expects pixel coords but requires K used later)
     E, mask = cv2.findEssentialMat(ptsA, ptsB, K, method=cv2.RANSAC,
                                    prob=RANSAC_CONF, threshold=RANSAC_THRESH)
     if E is None:
@@ -243,7 +210,6 @@ def estimate_pose_between_views(ptsA_dict, ptsB_dict, K):
 
     # Recover pose
     _, R, t, mask_pose = cv2.recoverPose(E, ptsA, ptsB, K)
-    # recoverPose returns t up to scale; R is 3x3, t is 3x1
     return R, t, mask_pose, ptsA, ptsB, mask
 
 def convert_pose_to_world(R_prev, C_prev, R_rel, t_rel):
@@ -397,25 +363,25 @@ def main():
         except Exception as e:
             print(f"  Warning: Could not estimate pose cam0->cam{cam_id}: {e}")
 
-    # # Apply tilt correction to all camera poses if needed
-    # if TILT_CORRECTION_DEG != 0:
-    #     print(f"\nApplying tilt correction: {TILT_CORRECTION_DEG}° rotation around X-axis at world origin")
-    #     angle_rad = np.radians(TILT_CORRECTION_DEG)
-    #     cos_a = np.cos(angle_rad)
-    #     sin_a = np.sin(angle_rad)
-    #     R_x = np.array([[1.0, 0.0, 0.0],
-    #                     [0.0, cos_a, -sin_a],
-    #                     [0.0, sin_a, cos_a]], dtype=float)
+    # Apply tilt correction to all camera poses if needed
+    if TILT_CORRECTION_DEG != 0:
+        print(f"\nApplying tilt correction: {TILT_CORRECTION_DEG}° rotation around X-axis at world origin")
         
-    # #     for cam_id in poses.keys():
-    #     R, t = poses[0]
-            
-    #     R_corrected = R @ R_x.T
-    #     t_corrected = R_x @ t
-            
-    #     poses[0] = (R_corrected, t_corrected)
-
-    #validate_poses(poses)
+        angle_rad = np.radians(TILT_CORRECTION_DEG)
+        cos_a = np.cos(angle_rad)
+        sin_a = np.sin(angle_rad)
+        R_world = np.array([[1.0, 0.0, 0.0],
+                            [0.0, cos_a, -sin_a],
+                            [0.0, sin_a, cos_a]], dtype=float)
+        
+        # When world rotates by R_world, the world-to-camera transform becomes:
+        # R_new = R @ R_world.T (compose transforms)
+        # t_new = t (stays same, as t is already in rotated world coords)
+        for cam_id in poses.keys():
+            R, t = poses[cam_id]
+            R_corrected = R @ R_world.T
+            t_corrected = t
+            poses[cam_id] = (R_corrected, t_corrected)
 
     # Analyze and print camera positions
     print("\n" + "="*60)

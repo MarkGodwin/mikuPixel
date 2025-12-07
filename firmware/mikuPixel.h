@@ -19,4 +19,5 @@
 
 extern char macAddress[13];
 
-extern async_context_t *async_context;
+
+extern async_context_t *async_context; 

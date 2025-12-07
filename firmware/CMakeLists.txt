@@ -14,6 +14,7 @@ add_executable(miku2040
   DmaIrqManager.cpp
   deviceConfig.cpp
   scheduler.cpp
+  sdHardwareConfig.c
   blockStorage.cpp
   MikuSignatureSmall.cpp
   MikuLight.cpp
@@ -26,6 +27,8 @@ add_executable(miku2040
 #  animations/TrainAnimation.cpp
   animations/WelcomeAnimation.cpp
   animations/PixelStormAnimation.cpp
+  animations/TreeMarqueeAnimation.cpp
+  animations/TreeSpinAnimation.cpp
   )
 
 pico_set_program_name(miku2040 "miku2040")
@@ -48,6 +51,7 @@ target_link_libraries(
   pico_flash
   pico_rand
   pico_async_context_poll
+  no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
   )
 
 # Add the standard include files to the build
@@ -55,6 +59,7 @@ target_include_directories(miku2040 PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}
   ${CMAKE_CURRENT_LIST_DIR}/.. # for our common lwipopts or any other standard includes, if required
 )
+
 
 pico_add_extra_outputs(miku2040)
 

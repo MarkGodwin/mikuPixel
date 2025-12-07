@@ -28,4 +28,9 @@ endif()
 # Initialize the SDK
 pico_sdk_init()
 
+add_subdirectory(lib/fatfs_sd/src)
+target_include_directories(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico BEFORE INTERFACE
+    ${CMAKE_CURRENT_LIST_DIR}/firmware
+)
+
 add_subdirectory(firmware)
