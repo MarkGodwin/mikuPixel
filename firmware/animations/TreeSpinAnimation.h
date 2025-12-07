@@ -13,6 +13,10 @@ public:
     virtual uint32_t DrawFrame(NeoPixelFrame frame, uint32_t frameCounter) override;
 
 private:
-    std::vector<float> _angles; // Angle for each pixel from tree centre
+    std::vector<float> _anglesX;  // Angle for each pixel around X axis
+    std::vector<float> _anglesY;  // Angle for each pixel around Y axis
+    std::vector<float> _anglesZ;  // Angle for each pixel around Z axis
     int segments = 2;
+    int currentAxis = 0;  // 0=X, 1=Y, 2=Z
+    int previousSegments = 2;
 };

@@ -21,7 +21,7 @@ std::tuple<int,int,int> HSBtoRGB(float hue, float sat, int brightness)
     else if(hue < 240){ r = 0; g = X; b = C; }
     else if(hue < 300){ r = X; g = 0; b = C; }
     else            { r = C; g = 0; b = X; }
-
+    
     int R = static_cast<int>(std::round((r + m) * 255));
     int G = static_cast<int>(std::round((g + m) * 255));
     int B_out = static_cast<int>(std::round((b + m) * 255));

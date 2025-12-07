@@ -33,4 +33,5 @@ target_include_directories(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico BEFORE INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/firmware
 )
 
+add_subdirectory(bootloader)
 add_subdirectory(firmware)

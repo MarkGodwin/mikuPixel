@@ -2,15 +2,28 @@
 #include "TreeSpinAnimation.h"
 
 TreeSpinAnimation::TreeSpinAnimation(std::shared_ptr<std::vector<PixelPosition>> pixelPositions)
-: _angles(pixelPositions->size())
+: _anglesX(pixelPositions->size()), 
+  _anglesY(pixelPositions->size()), 
+  _anglesZ(pixelPositions->size())
 {
-    // Precompute angles for each pixel
+    // Precompute angles for each pixel around all three axes
+    // Center of the tree at (64, 64) with Z as vertical
     for (size_t i = 0; i < pixelPositions->size(); ++i) {
         const auto& pos = (*pixelPositions)[i];
-        float y = pos.y - 64;
-        float x = pos.x - 64;
-        float angle = atan2f(y, x) + (float)M_PI;
-        _angles[i] = angle;
+        
+        // Coordinates relative to center
+        float x = pos.x - 64.0f;
+        float y = pos.y - 64.0f;
+        float z = pos.z - 64.0f;
+        
+        // Angle around Z axis (horizontal rotation, looking down)
+        _anglesZ[i] = atan2f(y, x) + (float)M_PI;
+        
+        // Angle around X axis (rotation around X, looking from right side)
+        _anglesX[i] = atan2f(z, y) + (float)M_PI;
+        
+        // Angle around Y axis (rotation around Y, looking from front)
+        _anglesY[i] = atan2f(z, x) + (float)M_PI;
     }
 }
 
@@ -19,22 +32,36 @@ uint32_t TreeSpinAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCounter
     const neopixel magenta(80, 0, 80);
     const neopixel cyan(0, 80, 80);
 
-    // Every ~30 seconds (at 60fps, 1800 frames), increase segments to create more stripes
+    // Every 2048 frames, increase segments to create more stripes
     auto offset = frameCounter & 0x7FF;
     if(offset == 0)
     {
-        segments = ((segments - 1) % 4) + 2; // Cycle through 2 to 5 segments
+        segments = ((segments) % 4) + 2; // Cycle through 2 to 4 segments
+        
+        // When segments wraps back to 2, switch to the next axis
+        if(segments == 2)
+        {
+            currentAxis = (currentAxis + 1) % 3;  // 0->1->2->0
+        }
     }
 
     // Calculate rotation offset based on frame counter
-    // Use integer arithmetic: rotation advances by a fixed amount per frame
     float rotationOffset = (offset * 0.05f);
     float angleToSegment = segments / (2.0f * (float)M_PI);
     
+    // Select the appropriate angle array based on current axis
+    const std::vector<float>* angles;
+    switch(currentAxis) {
+        case 0: angles = &_anglesX; break;
+        case 1: angles = &_anglesY; break;
+        case 2: angles = &_anglesZ; break;
+        default: angles = &_anglesZ; break;
+    }
+    
     // Colour each pixel based on its angle and the current rotation
-    for(size_t i = 0; i < _angles.size(); i++)
+    for(size_t i = 0; i < angles->size(); i++)
     {
-        float angle = _angles[i];
+        float angle = (*angles)[i];
         
         // Add rotation and wrap to 0 to 2*PI
         float rotatedAngle = fmodf((angle + rotationOffset), 2.0f * (float)M_PI);

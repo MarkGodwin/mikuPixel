@@ -1,4 +1,5 @@
 #include "mikuPixel.h"
+#include "version.h"
 #include "pico/sem.h"
 #include "pico/flash.h"
 #include "pico/bootrom.h"
@@ -28,6 +29,7 @@
 #include "sd_card.h"
 #include "hw_config.h"
 #include "my_rtc.h"
+#include "SdCardMount.h"
 
 
 #define PIN_PLUS 1
@@ -80,6 +82,12 @@ int main()
     gpio_set_dir(PIN_MINUS, GPIO_IN);
     gpio_set_pulls(PIN_MINUS, true, false);
 
+    sleep_ms(200);
+
+    time_init();
+    sd_init_driver();
+    auto sdCard = sd_get_by_num(0); // Force initialization of the SD card
+
     auto irqManager = std::make_shared<DmaIrqManager>(DMA_IRQ_0);
     auto pixelProgram =  std::make_shared<PixelPioProgram>(pio0);
     auto neopixels = std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, PIXEL_PIN, PIXEL_COUNT);
@@ -96,13 +104,19 @@ int main()
     animationRunner->AddPixels(auxNeopixels[1]);
     animationRunner->AddPixels(auxNeopixels[2]);
 
-
     // Turn of all pixels initially
-    neopixels->SetAnimation(std::make_unique<PixelMapperAnimation>(20));
+    neopixels->SetAnimation(std::make_unique<PixelMapperAnimation>(30));
     auxNeopixels[0]->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 0, 300));
     auxNeopixels[1]->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 100, 300));
     auxNeopixels[2]->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 200, 300));
     animationRunner->Start();
+
+    sleep_ms(4000);
+    DBG_PUT("Starting MikuLight...\n");
+    DBG_PUT("\n=== mikuPixel Build: " BUILD_TIMESTAMP " ===\n\n");
+
+    DBG_PUT("The firmware update actually worked\n");
+
 
     // Store flash settings at the very top of Flash memory
     // ALL STORED DATA WILL BE LOST IF THESE ARE CHANGED
@@ -110,15 +124,8 @@ int main()
 
     auto config = std::make_shared<DeviceConfig>(StorageSize, STORAGE_BLOCK_SIZE);
 
-    sleep_ms(6000);
-    DBG_PUT("Starting MikuLight...\n");
 
 
-    // This must be called before sd_get_drive_prefix:
-    time_init();
-    sd_init_driver();
-    DBG_PUT("I'm about to read the contents of the SD Card, so wish me luck!\n");
-    auto sdCard = sd_get_by_num(0); // Force initialization of the SD card
 
     std::shared_ptr<std::vector<PixelPosition>> pixelStrings[] =
     {
@@ -130,10 +137,9 @@ int main()
     if(sd_card_detect(sdCard))
     {
         DBG_PRINT("Opening SD card %s\n", sd_get_drive_prefix(sdCard));
-        FRESULT fr = f_mount(&sdCard->state.fatfs, sd_get_drive_prefix(sdCard), 1);
-        if (FR_OK != fr) {
-            DBG_PRINT("f_mount error: %d\n", fr);
-        } else {
+        SdCardMount mount(sdCard);
+        if (mount.IsMounted())
+        {
             DBG_PUT("SD Card mounted successfully.\n");
 
             char cwd[256];
@@ -145,7 +151,7 @@ int main()
 
             // Open the CSV file that lists pixel positions
             FIL f;
-            fr = f_open(&f, "pixel_positions.csv", FA_READ);
+            FRESULT fr = f_open(&f, "pixel_positions.csv", FA_READ);
             if(fr != FR_OK)
             {
                 DBG_PRINT("Failed to open pixel_positions.csv: %d\n", fr);
@@ -180,7 +186,6 @@ int main()
                 }
                 f_close(&f);
             }
-            f_unmount(sd_get_drive_prefix(sdCard));
         }
     } else {
         DBG_PUT("No SD Card detected.\n");
