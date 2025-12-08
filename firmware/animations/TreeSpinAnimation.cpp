@@ -1,10 +1,11 @@
 #include "mikuPixel.h"
 #include "TreeSpinAnimation.h"
 
-TreeSpinAnimation::TreeSpinAnimation(std::shared_ptr<std::vector<PixelPosition>> pixelPositions)
+TreeSpinAnimation::TreeSpinAnimation(std::shared_ptr<std::vector<PixelPosition>> pixelPositions, bool fade)
 : _anglesX(pixelPositions->size()), 
   _anglesY(pixelPositions->size()), 
-  _anglesZ(pixelPositions->size())
+  _anglesZ(pixelPositions->size()),
+  _fade(fade)
 {
     // Precompute angles for each pixel around all three axes
     // Center of the tree at (64, 64) with Z as vertical
@@ -29,8 +30,10 @@ TreeSpinAnimation::TreeSpinAnimation(std::shared_ptr<std::vector<PixelPosition>>
 
 uint32_t TreeSpinAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCounter)
 {
-    const neopixel magenta(80, 0, 80);
-    const neopixel cyan(0, 80, 80);
+    constexpr neopixel brightmagenta(180, 0, 180);
+    constexpr neopixel magenta(80, 0, 80);
+    constexpr neopixel brightcyan(0, 180, 180);
+    constexpr neopixel cyan(0, 80, 80);
 
     // Every 2048 frames, increase segments to create more stripes
     auto offset = frameCounter & 0x7FF;
@@ -71,12 +74,23 @@ uint32_t TreeSpinAnimation::DrawFrame(NeoPixelFrame frame, uint32_t frameCounter
         
         // Determine which segment this pixel is in
         int segmentIndex = static_cast<int>(segmentPosition) % segments;
-        
-        // Alternate colors between segments
-        if(segmentIndex % 2 == 0)
-            frame.SetPixel(i, magenta.gammaCorrected());
+
+        if(_fade)
+        {
+            int segmentFraction = (segmentPosition - segmentIndex) * 255;
+            if(segmentIndex % 2 == 0)
+                frame.SetPixel(i, brightcyan.fade(255 - segmentFraction).gammaCorrected());
+            else
+                frame.SetPixel(i, brightmagenta.fade(255 - segmentFraction).gammaCorrected());
+        }
         else
-            frame.SetPixel(i, cyan.gammaCorrected());
+        {
+            // Alternate colors between segments
+            if(segmentIndex % 2 == 0)
+                frame.SetPixel(i, magenta.gammaCorrected());
+            else
+                frame.SetPixel(i, cyan.gammaCorrected());
+        }
     }
 
     return 1000 / 60;  // 60 FPS

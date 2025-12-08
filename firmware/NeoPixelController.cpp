@@ -1,6 +1,6 @@
 
 #include "mikuPixel.h"
-#include "MikuLight.h"
+#include "NeoPixelController.h"
 #include <algorithm>
 #include "NeoPixelBuffer.h"
 
@@ -8,51 +8,31 @@
 #include "animations/SolidColourAnimation.h"
 
 #include "ColourUtils.h"
-#include "animations/SolidMikuAnimation.h"
-#include "animations/PulsingMikuAnimation.h"
-#include "animations/MikuPartCycleAnimation.h"
-#include "animations/MikuSweepAnimation.h"
-#include "animations/WelcomeAnimation.h"
-#include "animations/PingAnimation.h"
-#include "animations/RandomDropsAnimation.h"
-#include "animations/MarqueeAnimation.h"
-#include "animations/PixelStormAnimation.h"
+#include "IAnimation.h"
 
-MikuLight::MikuLight(
+NeoPixelController::NeoPixelController(
     std::shared_ptr<DeviceConfig> deviceConfig,
-    std::shared_ptr<NeoPixelBuffer> mikuPixels)
+    std::shared_ptr<NeoPixelBuffer> mikuPixels,
+    AnimationFactoryList animationFactories,
+    uint32_t configBlockId
+)
     : _deviceConfig(std::move(deviceConfig)),
     _mikuPixels(std::move(mikuPixels)),
     _animationNames(),
     _saveTimer([this] () { return SaveState(); }, 0),
-    // Register built-in animations
-    _animationFactories( {
-        {"solid", "Solid Miku", []() { return std::make_unique<SolidMikuAnimation>(128); }},
-        {"pulsing", "Pulsing Miku", []() { return std::make_unique<PulsingMikuAnimation>(); }},
-        {"slowcycle", "Miku Part Cycle Slow", []() { return std::make_unique<MikuPartCycleAnimation>(1); }},
-        {"fastcycle", "Miku Part Cycle Fast", []() { return std::make_unique<MikuPartCycleAnimation>(8); }},
-        {"sweep", "Miku Sweep", []() { return std::make_unique<MikuSweepAnimation>(); }},
-        {"colsweep", "Colour Sweep", []() { return std::make_unique<ColourSweepAnimation>(neopixel(0,100,100)); }},
-        {"welcome", "Welcome Sweep", []() { return std::make_unique<WelcomeAnimation>(); }},
-        {"mapper", "LED Mapper", []() { return std::make_unique<PixelMapperAnimation>(30); }},
-        {"ping", "Wifi Ping", []() { return std::make_unique<PingAnimation>(); }},
-        {"drops", "Random Drops", []() { return std::make_unique<RandomDropsAnimation>(); }},
-        {"raindrops", "Pixel Storm", []() { return std::make_unique<PixelStormAnimation>(false); }},
-        {"mikudrops", "Miku Pixel Storm", []() { return std::make_unique<PixelStormAnimation>(true); }},
-        {"marquee", "Marquee", []() { return std::make_unique<MarqueeAnimation>(); }},
-    })
+    _animationFactories(std::move(animationFactories)),
+    _configBlockId(configBlockId)
 {
     // Build the name list once during construction
     _animationNames.reserve(_animationFactories.size());
     for (auto const& [name, description, factory] : _animationFactories) {
         _animationNames.emplace_back(name, description);
     }
-
 }
 
-void MikuLight::LoadConfig()
+void NeoPixelController::LoadConfig()
 {
-    auto loadedCfg = _deviceConfig->GetLightConfig();
+    auto loadedCfg = _deviceConfig->GetLightConfig(_configBlockId);
     if(loadedCfg)
     {
         _lightConfig = *loadedCfg;
@@ -60,10 +40,10 @@ void MikuLight::LoadConfig()
         switch(_lightConfig.state)
         {
             case LightState::Off:
-                SetMikuBrightness(64); // Default on power-on
+                SetRgb(20, 20, 20); // Default on power-on
                 break;
             case LightState::Miku:
-                SetMikuBrightness(_lightConfig.brightness);
+                SetBrightness(_lightConfig.brightness);
                 break;
             case LightState::Colour:
             {
@@ -92,7 +72,7 @@ void MikuLight::LoadConfig()
 
 }
 
-void MikuLight::SetRgb(int r, int g, int b)
+void NeoPixelController::SetRgb(int r, int g, int b)
 {
     r = std::clamp(r, 0, 255);
     g = std::clamp(g, 0, 255);
@@ -140,29 +120,7 @@ bool MikuLight::ActivatePattern(int patternId)
 }*/
 
 
-void MikuLight::SetMikuBrightness(int brightness)
-{
-    brightness = std::clamp(brightness, 0, 255);
-    _mikuPixels->SetAnimation(std::make_shared<SolidMikuAnimation>(brightness));
-
-    if(brightness > 0)
-    {
-        _lightConfig.brightness = brightness;
-        _lightConfig.saturation = 0.0f;
-        _lightConfig.animationId = 0;
-
-        _lightConfig.state = LightState::Miku;
-    }
-    else
-    {
-        _lightConfig.state = LightState::Off;
-    }
-
-    TriggerStateChanged();
-}
-
-
-bool MikuLight::StartAnimation(int animationId, bool force)
+bool NeoPixelController::StartAnimation(int animationId, bool force)
 {
     if(animationId < 0 || animationId >= _animationFactories.size())
     {
@@ -184,47 +142,29 @@ bool MikuLight::StartAnimation(int animationId, bool force)
     return true;
 }
 
-const std::vector<std::tuple<std::string,std::string>> &MikuLight::GetAvailableAnimations() const {
+const std::vector<std::tuple<std::string,std::string>> &NeoPixelController::GetAvailableAnimations() const {
     return _animationNames;
 }
 
-void MikuLight::SetBrightness(int brightness)
+void NeoPixelController::SetBrightness(int brightness)
 {
-    if(_lightConfig.saturation == 0.0f)
-    {
-        SetMikuBrightness(brightness);
-    }
-    else
-    {
-        auto [r, g, b] = HSBtoRGB(_lightConfig.hue, _lightConfig.saturation, brightness);
-        SetRgb(r, g, b);
-    }
+    auto [r, g, b] = HSBtoRGB(_lightConfig.hue, _lightConfig.saturation, brightness);
+    SetRgb(r, g, b);
 }
 
-void MikuLight::SetHueAndSaturation(float hue, float saturation)
+void NeoPixelController::SetHueAndSaturation(float hue, float saturation)
 {
-    if(saturation == 0.0f)
-    {
-        _lightConfig.hue = hue;
-        _lightConfig.saturation = saturation;
-        SetMikuBrightness(_lightConfig.brightness);
-    }
-    else
-    {
-        auto [r, g, b] = HSBtoRGB(hue, saturation, _lightConfig.brightness);
-        SetRgb(r, g, b);
-    }
+    auto [r, g, b] = HSBtoRGB(hue, saturation, _lightConfig.brightness);
+    SetRgb(r, g, b);
 }
 
-bool MikuLight::SwitchOn()
+bool NeoPixelController::SwitchOn()
 {
     if(_lightConfig.state == LightState::Off)
     {
         // Restore the previous colour/animation
         if(_lightConfig.animationId > 0)
             StartAnimation(_lightConfig.animationId);
-        else if(_lightConfig.saturation == 0.0f)
-            SetMikuBrightness(_lightConfig.brightness);
         else
         {
             auto [r, g, b] = HSBtoRGB(_lightConfig.hue, _lightConfig.saturation, _lightConfig.brightness);
@@ -234,13 +174,13 @@ bool MikuLight::SwitchOn()
     return true;
 }
 
-bool MikuLight::SwitchOff()
+bool NeoPixelController::SwitchOff()
 {
-    SetMikuBrightness(0);
+    SetRgb(0, 0, 0);
     return true;
 }
 
-int MikuLight::GetAnimationByName(const std::string &name) const
+int NeoPixelController::GetAnimationByName(const std::string &name) const
 {
     auto it = std::find_if(_animationFactories.begin(), _animationFactories.end(),
         [&name](const auto& tuple) {
@@ -257,9 +197,9 @@ int MikuLight::GetAnimationByName(const std::string &name) const
     return animationId;
 }
 
-uint32_t MikuLight::SaveState()
+uint32_t NeoPixelController::SaveState()
 {
     DBG_PUT("Saving light state to config\n");
-    _deviceConfig->SaveLightConfig(&_lightConfig);
+    _deviceConfig->SaveLightConfig(_configBlockId, &_lightConfig);
     return 0;
 }

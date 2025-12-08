@@ -24,7 +24,7 @@ add_executable(miku2040
   sdHardwareConfig.c
   blockStorage.cpp
   MikuSignatureSmall.cpp
-  MikuLight.cpp
+  NeoPixelController.cpp
   AnimationRunner.cpp
   animations/MarqueeAnimation.cpp
   animations/MikuSweepAnimation.cpp
@@ -36,6 +36,7 @@ add_executable(miku2040
   animations/PixelStormAnimation.cpp
   animations/TreeMarqueeAnimation.cpp
   animations/TreeSpinAnimation.cpp
+  animations/TreePolkaAnimation.cpp
   )
 
 pico_set_program_name(miku2040 "miku2040")

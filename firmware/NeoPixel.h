@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <type_traits>
 
@@ -64,6 +65,22 @@ union neopixel
             (blue * (256 - weight) + other.blue * weight) / 256,
             (white * (256 - weight) + other.white * weight) / 256
         );
+    }
+
+    neopixel operator+(const neopixel &other) const
+    {
+        return neopixel(
+            std::min(255, red + other.red),
+            std::min(255, green + other.green),
+            std::min(255, blue + other.blue),
+            std::min(255, white + other.white)
+        );
+    }
+
+    neopixel &operator+=(const neopixel &other)
+    {
+        *this = *this + other;
+        return *this;
     }
 };
 

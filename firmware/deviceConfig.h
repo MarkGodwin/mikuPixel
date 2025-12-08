@@ -50,8 +50,11 @@ struct LightConfig
     float brightness;
     int patternId;
     int animationId;
+    int treeAnimationId;
 };
 
+static const uint32_t signatureLightConfigMagic = 0x19841977;
+static const uint32_t treeLightConfigMagic = 0x19842003;
 
 bool operator==(const PatternConfig &left, const PatternConfig &right);
 
@@ -60,8 +63,8 @@ class DeviceConfig
     public:
         DeviceConfig(uint32_t storageSize, uint32_t blockSize);
 
-        const LightConfig *GetLightConfig();
-        void SaveLightConfig(const LightConfig *lightConfig);
+        const LightConfig *GetLightConfig(uint32_t configBlockId);
+        void SaveLightConfig(uint32_t configBlockId, const LightConfig *lightConfig);
 
         /// @brief Get the IDs of all the registered patterns
         /// @param count [out] number of patterns registered

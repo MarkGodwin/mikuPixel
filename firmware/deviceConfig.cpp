@@ -13,7 +13,6 @@
 
 static const uint32_t wifiConfigMagic = 0x19841984;
 static const uint32_t mqttConfigMagic = 0x19841985;
-static const uint32_t lightConfigMagic = 0x19841977;
 static const uint32_t patternsConfigMagic = 0xDEADBEEF;
 static const uint32_t patternConfigMagic = 0xBEEF0000;
 
@@ -22,15 +21,15 @@ DeviceConfig::DeviceConfig(uint32_t storageSize, uint32_t blockSize)
 {
 }
 
-const LightConfig *DeviceConfig::GetLightConfig()
+const LightConfig *DeviceConfig::GetLightConfig(uint32_t configBlockId)
 {
-    auto lightCfg = (const LightConfig *)_storage.GetBlock(lightConfigMagic);
+    auto lightCfg = (const LightConfig *)_storage.GetBlock(configBlockId);
     return lightCfg;
 }
 
-void DeviceConfig::SaveLightConfig(const LightConfig *lightConfig)
+void DeviceConfig::SaveLightConfig(uint32_t configBlockId, const LightConfig *lightConfig)
 {
-    auto existingConfig = GetLightConfig();
+    auto existingConfig = GetLightConfig(configBlockId);
     if(existingConfig != nullptr && !::memcmp(existingConfig, lightConfig, sizeof(LightConfig)))
     {
         // Avoid flash wear
@@ -38,7 +37,7 @@ void DeviceConfig::SaveLightConfig(const LightConfig *lightConfig)
         return;
     }
 
-    _storage.SaveBlock(lightConfigMagic, (const uint8_t *)lightConfig, sizeof(LightConfig));
+    _storage.SaveBlock(configBlockId, (const uint8_t *)lightConfig, sizeof(LightConfig));
 }
 
 void DeviceConfig::SavePatternIds(const uint16_t *blindIds, uint32_t count)

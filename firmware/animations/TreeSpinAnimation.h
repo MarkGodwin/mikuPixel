@@ -8,7 +8,7 @@
 class TreeSpinAnimation : public IAnimation
 {
 public:
-    TreeSpinAnimation(std::shared_ptr<std::vector<PixelPosition>> pixelPositions);
+    TreeSpinAnimation(std::shared_ptr<std::vector<PixelPosition>> pixelPositions, bool fade = false);
 
     virtual uint32_t DrawFrame(NeoPixelFrame frame, uint32_t frameCounter) override;
 
@@ -18,5 +18,5 @@ private:
     std::vector<float> _anglesZ;  // Angle for each pixel around Z axis
     int segments = 2;
     int currentAxis = 0;  // 0=X, 1=Y, 2=Z
-    int previousSegments = 2;
+    bool _fade;
 };

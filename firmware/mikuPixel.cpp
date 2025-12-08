@@ -13,23 +13,36 @@
 
 #include "PixelPioProgram.h"
 #include "NeoPixelBuffer.h"
+#include "NeoPixelController.h"
 #include "DmaIrqManager.h"
 #include "MikuSignatureSmall.h"
 #include <stdlib.h>
 #include "deviceConfig.h"
 #include "serviceControl.h"
 #include "AnimationRunner.h"
-#include "animations/PixelMapperAnimation.h"
-#include "animations/SolidColourAnimation.h"
+
+// Animation includes
+#include "animations/SolidMikuAnimation.h"
+#include "animations/PulsingMikuAnimation.h"
+#include "animations/MikuPartCycleAnimation.h"
+#include "animations/MikuSweepAnimation.h"
+#include "animations/WelcomeAnimation.h"
+#include "animations/PingAnimation.h"
+#include "animations/RandomDropsAnimation.h"
+#include "animations/MarqueeAnimation.h"
+#include "animations/PixelStormAnimation.h"
+
+// Tree-specific animations
 #include "animations/TreeMarqueeAnimation.h"
 #include "animations/TreeSpinAnimation.h"
-#include "MikuLight.h"
 
-// SD Card includes
+// SD Card support
 #include "sd_card.h"
 #include "hw_config.h"
 #include "my_rtc.h"
 #include "SdCardMount.h"
+#include "animations/PixelMapperAnimation.h"
+#include "animations/TreePolkaAnimation.h"
 
 
 #define PIN_PLUS 1
@@ -124,7 +137,7 @@ int main()
     auto config = std::make_shared<DeviceConfig>(StorageSize, STORAGE_BLOCK_SIZE);
 
 
-    auto _pixelPositions = std::make_shared<std::vector<PixelPosition>>(300);
+    auto pixelPositions = std::make_shared<std::vector<PixelPosition>>(300);
     
     if(sd_card_detect(sdCard))
     {
@@ -171,7 +184,7 @@ int main()
                     int scanned = sscanf(lineBuffer, "%d,%d,%d,%d", &n, &pos.x, &pos.y, &pos.z);
                     if(scanned == 4)
                     {
-                        (*_pixelPositions)[n] = pos;
+                        (*pixelPositions)[n] = pos;
                     }
                 }
                 f_close(&f);
@@ -182,17 +195,46 @@ int main()
     }
 
     auto treeStringAnimationIndex = 0;
-        treePixels->SetAnimation(std::make_unique<TreeMarqueeAnimation>(_pixelPositions));
+    treePixels->SetAnimation(std::make_unique<TreeMarqueeAnimation>(pixelPositions));
 
-    auto mikuLight = std::make_shared<MikuLight>(config, neopixels);
+    // Define animation factories - use move semantics to avoid copying
+    NeoPixelController::AnimationFactoryList animationFactories = {
+        {"solid", "Solid Miku", []() { return std::make_unique<SolidMikuAnimation>(128); }},
+        {"pulsing", "Pulsing Miku", []() { return std::make_unique<PulsingMikuAnimation>(); }},
+        {"slowcycle", "Miku Part Cycle Slow", []() { return std::make_unique<MikuPartCycleAnimation>(1); }},
+        {"fastcycle", "Miku Part Cycle Fast", []() { return std::make_unique<MikuPartCycleAnimation>(8); }},
+        {"sweep", "Miku Sweep", []() { return std::make_unique<MikuSweepAnimation>(); }},
+        {"welcome", "Welcome Sweep", []() { return std::make_unique<WelcomeAnimation>(); }},
+        {"mapper", "LED Mapper", []() { return std::make_unique<PixelMapperAnimation>(30); }},
+        {"ping", "Wifi Ping", []() { return std::make_unique<PingAnimation>(); }},
+        {"drops", "Random Drops", []() { return std::make_unique<RandomDropsAnimation>(); }},
+        {"raindrops", "Pixel Storm", []() { return std::make_unique<PixelStormAnimation>(false); }},
+        {"mikudrops", "Miku Pixel Storm", []() { return std::make_unique<PixelStormAnimation>(true); }},
+        {"marquee", "Marquee", []() { return std::make_unique<MarqueeAnimation>(); }},
+    };
 
+    auto mikuLight = std::make_shared<NeoPixelController>(config, neopixels, std::move(animationFactories), signatureLightConfigMagic);
     mikuLight->LoadConfig();
 
-    const auto &animations = mikuLight->GetAvailableAnimations();
+    NeoPixelController::AnimationFactoryList treeAnimations = {
+        {"treemarquee", "Tree Marquee", [pixelPositions]() { return std::make_unique<TreeMarqueeAnimation>(pixelPositions); }},
+        {"treespin", "Tree Spin", [pixelPositions]() { return std::make_unique<TreeSpinAnimation>(pixelPositions, false); }},
+        {"fadingtreespin", "Fading Tree Spin", [pixelPositions]() { return std::make_unique<TreeSpinAnimation>(pixelPositions, true); }},
+        {"treemapper", "Tree LED Mapper", []() { return std::make_unique<PixelMapperAnimation>(30); }},
+        {"treepolka", "Tree Polka Dots", [pixelPositions]() { return std::make_unique<TreePolkaAnimation>(pixelPositions); }},
+    };
+
+
+    auto treeLight = std::make_shared<NeoPixelController>(config, treePixels, std::move(treeAnimations), treeLightConfigMagic);
+    treeLight->LoadConfig();
+
+    const auto animationCount = mikuLight->GetAvailableAnimations().size();
+    const auto treeAnimationsCount = treeLight->GetAvailableAnimations().size();
 
     auto plusPushed = false;
     auto minusPushed = false;
     auto animationIndex = 0;
+    auto treeAnimationIndex = 0;
     auto minusHold = 0;
     auto plusHold = 0;
     while(true)
@@ -205,27 +247,14 @@ int main()
             {
                 plusPushed = true;
                 DBG_PUT("Plus pushed\n");
-                animationIndex = (animationIndex + 1) % animations.size();
+                animationIndex = (animationIndex + 1) % animationCount;
                 mikuLight->StartAnimation(animationIndex);
             }
             plusHold++;
             if(plusHold == 10)
             {
-                DBG_PUT("Cycling tree string animation\n");
-                treeStringAnimationIndex = (treeStringAnimationIndex + 1) % 3;
-                // Best and most extensible code ever:
-                if(treeStringAnimationIndex == 0)
-                {
-                    treePixels->SetAnimation(std::make_unique<TreeMarqueeAnimation>(_pixelPositions));
-                }
-                else if(treeStringAnimationIndex == 1)
-                {
-                    treePixels->SetAnimation(std::make_unique<TreeSpinAnimation>(_pixelPositions));
-                }
-                else if(treeStringAnimationIndex == 2)
-                {
-                    treePixels->SetAnimation(std::make_unique<PixelMapperAnimation>(20));
-                }
+                DBG_PUT("Turning off signature\n");
+                mikuLight->SwitchOff();
             }
         }
         else
@@ -240,14 +269,14 @@ int main()
             {
                 minusPushed = true;
                 DBG_PUT("Minus pushed\n");
-                animationIndex = (animationIndex + animations.size() - 1) % animations.size();
-                mikuLight->StartAnimation(animationIndex);
+                treeAnimationIndex = (treeAnimationIndex + 1) % treeAnimationsCount;
+                treeLight->StartAnimation(treeAnimationIndex);
             }
             minusHold++;
             if(minusHold == 10)
             {
                 DBG_PUT("Disabling current animation\n");
-                mikuLight->SwitchOff();
+                treeLight->SwitchOff();
             }
         }
         else
@@ -296,7 +325,7 @@ const bool checkConfig(
 {
     DBG_PUT("Checking Device config...");
     
-    auto needReset = config->GetLightConfig() == nullptr;
+    auto needReset = config->GetLightConfig(signatureLightConfigMagic) == nullptr;
     if(needReset)
         DBG_PUT("Light Config not found.");
     else
