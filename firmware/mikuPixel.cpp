@@ -90,25 +90,24 @@ int main()
 
     auto irqManager = std::make_shared<DmaIrqManager>(DMA_IRQ_0);
     auto pixelProgram =  std::make_shared<PixelPioProgram>(pio0);
-    auto neopixels = std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, PIXEL_PIN, PIXEL_COUNT);
-    std::shared_ptr<NeoPixelBuffer> auxNeopixels[] =
+    const PixelStringDefinition signaturePixels = { PIXEL_PIN, PIXEL_COUNT };
+    auto neopixels = std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, &signaturePixels, 1);
+
+    PixelStringDefinition treePixelStrings[] =
     {
-         std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, AUX1_PIXEL_PIN, 100),    
-         std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, AUX2_PIXEL_PIN, 100),
-         std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, AUX3_PIXEL_PIN, 100),
+        { AUX1_PIXEL_PIN, 100 },
+        { AUX2_PIXEL_PIN, 100 },
+        { AUX3_PIXEL_PIN, 100 }
     };
+    auto treePixels = std::make_shared<NeoPixelBuffer>(irqManager, pixelProgram, treePixelStrings, std::size(treePixelStrings));
 
     auto animationRunner = std::make_shared<AnimationRunner>();
     animationRunner->AddPixels(neopixels);
-    animationRunner->AddPixels(auxNeopixels[0]);
-    animationRunner->AddPixels(auxNeopixels[1]);
-    animationRunner->AddPixels(auxNeopixels[2]);
+    animationRunner->AddPixels(treePixels);
 
     // Turn of all pixels initially
     neopixels->SetAnimation(std::make_unique<PixelMapperAnimation>(30));
-    auxNeopixels[0]->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 0, 300));
-    auxNeopixels[1]->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 100, 300));
-    auxNeopixels[2]->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 200, 300));
+    treePixels->SetAnimation(std::make_unique<OffsetPixelMapperAnimation>(neopixel(255,255,255), 4, 0, 300));
     animationRunner->Start();
 
     sleep_ms(4000);
@@ -125,14 +124,7 @@ int main()
     auto config = std::make_shared<DeviceConfig>(StorageSize, STORAGE_BLOCK_SIZE);
 
 
-
-
-    std::shared_ptr<std::vector<PixelPosition>> pixelStrings[] =
-    {
-        std::make_shared<std::vector<PixelPosition>>(),
-        std::make_shared<std::vector<PixelPosition>>(),
-        std::make_shared<std::vector<PixelPosition>>()
-    };
+    auto _pixelPositions = std::make_shared<std::vector<PixelPosition>>(300);
     
     if(sd_card_detect(sdCard))
     {
@@ -177,11 +169,9 @@ int main()
                     PixelPosition pos;
                     int n;
                     int scanned = sscanf(lineBuffer, "%d,%d,%d,%d", &n, &pos.x, &pos.y, &pos.z);
-                    DBG_PRINT("Scanned %d values from line: %d, %d, %d, %d\n", scanned, n, pos.x, pos.y, pos.z);
-                    int stringIndex = n / 100;
                     if(scanned == 4)
                     {
-                        pixelStrings[stringIndex]->push_back(pos);
+                        (*_pixelPositions)[n] = pos;
                     }
                 }
                 f_close(&f);
@@ -192,11 +182,7 @@ int main()
     }
 
     auto treeStringAnimationIndex = 0;
-    for(auto stringIndex = 0; stringIndex < 3; stringIndex++)
-    {
-        auxNeopixels[stringIndex]->SetAnimation(std::make_unique<TreeMarqueeAnimation>(pixelStrings[stringIndex]));
-    }
-
+        treePixels->SetAnimation(std::make_unique<TreeMarqueeAnimation>(_pixelPositions));
 
     auto mikuLight = std::make_shared<MikuLight>(config, neopixels);
 
@@ -230,24 +216,15 @@ int main()
                 // Best and most extensible code ever:
                 if(treeStringAnimationIndex == 0)
                 {
-                    for(auto stringIndex = 0; stringIndex < 3; stringIndex++)
-                    {
-                        auxNeopixels[stringIndex]->SetAnimation(std::make_unique<TreeMarqueeAnimation>(pixelStrings[stringIndex]));
-                    }
+                    treePixels->SetAnimation(std::make_unique<TreeMarqueeAnimation>(_pixelPositions));
                 }
                 else if(treeStringAnimationIndex == 1)
                 {
-                    for(auto stringIndex = 0; stringIndex < 3; stringIndex++)
-                    {
-                        auxNeopixels[stringIndex]->SetAnimation(std::make_unique<TreeSpinAnimation>(pixelStrings[stringIndex]));
-                    }
+                    treePixels->SetAnimation(std::make_unique<TreeSpinAnimation>(_pixelPositions));
                 }
                 else if(treeStringAnimationIndex == 2)
                 {
-                    for(auto stringIndex = 0; stringIndex < 3; stringIndex++)
-                    {
-                        auxNeopixels[stringIndex]->SetAnimation(std::make_unique<PixelMapperAnimation>(20));
-                    }
+                    treePixels->SetAnimation(std::make_unique<PixelMapperAnimation>(20));
                 }
             }
         }

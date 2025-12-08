@@ -8,21 +8,14 @@
 #include "SpinLock.h"
 #include "PixelPioProgram.h"
 
-NeoPixelBuffer::NeoPixelBuffer(std::shared_ptr<DmaIrqManager> irqManager, std::shared_ptr<PixelPioProgram> pixelProgram, uint32_t pixelPin, uint32_t pixelCount)
+NeoPixelString::NeoPixelString(std::shared_ptr<DmaIrqManager> irqManager, std::shared_ptr<PixelPioProgram> pixelProgram, uint32_t pixelPin, uint32_t pixelCount)
 :   _irqManager(std::move(irqManager)),
     _pixelProgram(std::move(pixelProgram)),
     _dmaChannel(dma_claim_unused_channel(true)),
     _stateMachine(pio_claim_unused_sm(pixelProgram->GetPio(), true)),
     _pixelPin(pixelPin),
-    _pixelCount(pixelCount),
-    _frontBuffer(pixelCount),
-    _backBuffer(pixelCount),
-    _animationFrame(0),
-    _nextFrameSwitch(0)
+    _pixelCount(pixelCount)
 {
-    _animationLockNum = spin_lock_claim_unused(true);
-    _animationLock = spin_lock_init(_animationLockNum);
-
 
     // Attach the program to this buffer's state machine and output pin
     _pixelProgram->InitProgram(_stateMachine, pixelPin, false);
@@ -41,15 +34,15 @@ NeoPixelBuffer::NeoPixelBuffer(std::shared_ptr<DmaIrqManager> irqManager, std::s
 
     _irqManager->AddDmaChannelHandler(_dmaChannel, [this]() {
         // After the DMA is complete, there needs to be a delay to allow the pixels to latch
-        add_alarm_in_us(400, NeoPixelBuffer::LatchDelayCompleteEntry, this, true);
+        add_alarm_in_us(400, NeoPixelString::LatchDelayCompleteEntry, this, true);
     });
 
 
 }
 
-NeoPixelBuffer::~NeoPixelBuffer()
+NeoPixelString::~NeoPixelString()
 {
-    DBG_PRINT("Destroying NeoPixelBuffer for PIN %d\n", _pixelPin);
+    DBG_PRINT("Destroying NeoPixelString for PIN %d\n", _pixelPin);
     sem_acquire_blocking(&_swapReady);
 
     _irqManager->RemoveDmaChannelHandler(_dmaChannel);
@@ -57,18 +50,41 @@ NeoPixelBuffer::~NeoPixelBuffer()
     dma_channel_unclaim(_dmaChannel);
 }
 
-int64_t NeoPixelBuffer::LatchDelayCompleteEntry(alarm_id_t id, void *userData)
+int64_t NeoPixelString::LatchDelayCompleteEntry(alarm_id_t id, void *userData)
 {
-    auto pthis = (NeoPixelBuffer *)userData;
+    auto pthis = (NeoPixelString *)userData;
     return pthis->LatchDelayComplete();
 }
 
-int64_t NeoPixelBuffer::LatchDelayComplete()
+int64_t NeoPixelString::LatchDelayComplete()
 {
     auto x = sem_release(&_swapReady);
     if(!x)
         puts("Unlock fail");
     return 0;
+}
+
+NeoPixelBuffer::NeoPixelBuffer(std::shared_ptr<DmaIrqManager> irqManager, std::shared_ptr<PixelPioProgram> pixelProgram, const PixelStringDefinition *stringDefinitions, int32_t stringCount)
+:   _animationFrame(0),
+    _nextFrameSwitch(0)
+{
+    _pixelStrings.reserve(stringCount);
+
+    // Calculate the total pixel count across all strings
+    _pixelCount = 0;
+    for(int i = 0; i < stringCount; ++i) {
+        _pixelCount += stringDefinitions[i].count;
+        _pixelStrings.emplace_back(
+            stringDefinitions[i].count,
+            std::make_unique<NeoPixelString>(irqManager, pixelProgram, stringDefinitions[i].pin, stringDefinitions[i].count)
+        );
+    }
+    _frontBuffer.resize(_pixelCount);
+    _backBuffer.resize(_pixelCount);
+
+    _animationLockNum = spin_lock_claim_unused(true);
+    _animationLock = spin_lock_init(_animationLockNum);
+
 }
 
 void NeoPixelBuffer::SetAnimation(std::shared_ptr<IAnimation> animation)
